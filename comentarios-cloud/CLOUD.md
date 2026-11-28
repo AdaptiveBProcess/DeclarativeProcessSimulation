@@ -3102,3 +3102,202 @@ La duración resulta por log. Reemplaza las 1.000 iteraciones fijas de 29.14.
   101 → 0,19 en 601) y paró por máximo.
 - Con un objetivo forzado que nunca mejora y paciencia 2, paró en 301 por paciencia y
   eligió 101.
+
+### 29.16 Comparación en PurchasingExample con r1, escenario restrictivo (2026-11-28)
+
+**Pedido del usuario:** generar en PE con los tres enfoques (CVAE, Dynamics y RULE-GAN)
+el escenario restrictivo y evaluar las seis dimensiones.
+
+**Regla: la eligió Claude en ausencia del usuario (pendiente de confirmar).**
+- r1 = Choose best option >> Settle Conditions With Supplier (directly-follows, como r1
+  en RE). Está en `experimentos/comun/PurchasingExample/reglas/`, junto con las otras
+  cinco reglas de Dynamics para PE y su soporte.
+- En PE no hay empates de inicio, así que `cumple_regla` y `case_satisfies_rule`
+  coinciden.
+- La cumplen 413 de 608 casos (67,9%; 52 variantes): train 376 de 507, subtrain 314 de
+  406, validación 62 de 101 y test 37 de 101.
+
+**Configuración** (5 corridas por enfoque, semillas 0 a 4, 101 trazas por corrida = casos
+de test; presupuesto de 10x en los que rechazan). Los pasos corrieron en serie
+(Dynamics, CVAE, RULE-GAN), sin competir por la CPU.
+- **Dynamics:**
+  - su modelo publicado de PE (`20240410_1DE076F0…`), `Rules Based Random Choice`;
+  - con la corrección B (29.3).
+- **RULE-GAN:**
+  - G08 (29.14) con parada temprana (29.15), entrenado con el subtrain (406 casos);
+  - paró por paciencia en la iteración 4.101;
+  - mejor checkpoint: 3.101 (objetivo 0,469, relativo al primer checkpoint). Duró 2.276 s.
+  - Genera con ese checkpoint y T = 0,5, y acepta la traza si cumple r1. Por corrida:
+    160–189 intentos y 0–4 trazas vacías.
+- **CVAE:**
+  - c3be4b0 con los hiperparámetros del paper;
+  - TRAIN = subtrain, VAL = validación, etiqueta `deviant` si cumple r1;
+  - early stopping en la época 1.531 (paciencia 100, min_delta 1), con el checkpoint de
+    la 1.500. Duró 4.742 s.
+
+**Resultados** (`experimentos/resultados/PurchasingExample/r1_directly_ChooseBestOption_SettleConditions/`;
+media ± desviación de 5 corridas).
+- La fidelidad se mide contra las 37 trazas de test que cumplen r1 (18 variantes).
+- Plausibilidad y novedad válida aparecen dos veces:
+  - con pm4py, que es lo que sale de `evaluar.py`;
+  - con la semántica estándar de DECLARE (`conformidad_estandar.py`, ver Hallazgo 1).
+
+| Dimensión | Métrica | Train filtrado | Dynamics | RULE-GAN | CVAE | CVAE + rechazo |
+|---|---|---|---|---|---|---|
+| Eficiencia | Entrenamiento (s) | | (publicado) | 2.276 (por log) | 4.742 (por regla) | 4.742 (por regla) |
+| | Generación (s) | | 104,6 ± 9,9 | 0,8 ± 0,5 | 5,8 ± 0,1 | 9,6 ± 3,5 |
+| | Intentos por traza | | 1,81 ± 0,16 | 1,69 ± 0,12 | 1,00 | 1,01 ± 0,01 |
+| Fidelidad | RED | 0,085 | 0,154 ± 0,000 | 0,096 ± 0,003 | 0,101 ± 0,005 | 0,101 ± 0,006 |
+| | CTD (h) | 1.107 | 1.661 ± 0,2 | 1.247 ± 22 | 1.089 ± 37 | 1.089 ± 37 |
+| | 2GD | 0,064 | 0,623 ± 0,010 | 0,280 ± 0,009 | 0,168 ± 0,003 | 0,167 ± 0,003 |
+| | freq_act | 0,056 | 0,218 ± 0,008 | 0,116 ± 0,004 | 0,083 ± 0,003 | 0,082 ± 0,004 |
+| | 2GD sin las actividades de r1 | 0,070 | 0,653 ± 0,010 | 0,286 ± 0,008 | 0,185 ± 0,003 | 0,184 ± 0,004 |
+| Novedad | Trazas nuevas | 0 | 1,000 | 0,857 ± 0,030 | 0,525 ± 0,032 | 0,521 ± 0,033 |
+| | Variantes nuevas | 0 | 1,000 | 0,974 ± 0,010 | 0,825 ± 0,044 | 0,817 ± 0,040 |
+| | Novedad no pedida | 0 | 1,000 | 0,857 ± 0,030 | 0,515 ± 0,035 | 0,521 ± 0,033 |
+| Control | Cumplen r1 | 1 | 1 | 1 | 0,990 ± 0,010 | 1 |
+| Plausibilidad | CONF (pm4py) | 0,943 | 0,700 ± 0,011 | 0,865 ± 0,018 | 0,920 ± 0,006 | 0,919 ± 0,006 |
+| | CONF (semántica estándar) | 0,998 | 0,755 ± 0,013 | 0,914 ± 0,015 | 0,997 ± 0,002 | 0,997 ± 0,002 |
+| | Estricta (pm4py) | 0,559 | 0,101 ± 0,016 | 0,503 ± 0,025 | 0,364 ± 0,049 | 0,356 ± 0,045 |
+| | Estricta (semántica estándar) | 0,981 | 0,238 ± 0,036 | 0,749 ± 0,035 | 0,978 ± 0,011 | 0,978 ± 0,011 |
+| | Rol-actividad | 1 | 0,454 ± 0,008 | 0,966 ± 0,005 | (sin roles) | (sin roles) |
+| | Novedad válida (pm4py) | 0 | 0,101 ± 0,016 | 0,360 ± 0,023 | 0,006 ± 0,005 | 0,006 ± 0,005 |
+| | Novedad válida (semántica estándar) | 0 | 0,238 ± 0,036 | 0,606 ± 0,039 | 0,493 ± 0,043 | 0,499 ± 0,041 |
+| Diversidad | Damerau-Levenshtein (referencia: 0,201) | 0,173 | 0,668 ± 0,009 | 0,333 ± 0,011 | 0,107 ± 0,011 | 0,106 ± 0,010 |
+| | Variantes / trazas (referencia: 0,486) | 0,133 | 0,992 ± 0,011 | 0,752 ± 0,022 | 0,196 ± 0,026 | 0,186 ± 0,018 |
+
+En el test que cumple r1, CONF y la plausibilidad estricta valen 0,916 y 0,324 con pm4py,
+y 1 y 1 con la semántica estándar.
+
+**Hallazgo 1: la conformidad DECLARE de pm4py 2.7.17 no sigue la semántica estándar.**
+CONF, la plausibilidad estricta y la novedad válida usan
+`pm4py.algo.conformance.declare.variants.classic.apply_list`. Casos mínimos:
+
+| Restricción y traza | Semántica estándar | pm4py 2.7.17 |
+|---|---|---|
+| chainresponse(A, B) en A B C B | cumple | viola |
+| altresponse(A, B) en A A B | viola | cumple |
+| altprecedence(A, B) en A C | cumple (en vacío) | viola |
+
+- **chain y alternas:** pm4py ordena juntas las apariciones de A y B y exige que alternen
+  A B A B. Por eso una B repetida después del par cuenta como violación.
+- **altresponse:** `__check_alt_response` recorre `model['response']` en vez de
+  `model['altresponse']`. `metricas_cambio._modelo_de` (igual que
+  `metrics._minerful_to_pm4py_model`) agrega `response` vacío cuando hay `altresponse`.
+  Si el modelo no tiene response propio (como en RE), altresponse nunca se evalúa.
+- **En PE**, chainresponse(Create RfQ, Analyze RfQ):
+  - MINERful la incluye con soporte por traza ≥ 0,9 en el train, y con la semántica
+    estándar no la viola ninguna traza real;
+  - pm4py la da por violada en el 43,4% del train filtrado y en el 67,6% del test que
+    cumple r1: las trazas con Amend RfQ, que repiten Analyze RfQ.
+  - En CVAE la viola el 63,6% de las trazas según pm4py y el 2,2% según la semántica
+    estándar. Su segunda variante (18%) repite Analyze RfQ.
+  - Con la semántica estándar, el orden en plausibilidad pasa a ser CVAE (0,978, igual que
+    el train filtrado), RULE-GAN (0,749), Dynamics (0,238). Con pm4py era RULE-GAN 0,503,
+    CVAE 0,364.
+- **En RE con r1 (29.11):** CONF sube 0,02 (Dynamics 0,535 → 0,557; RULE-GAN
+  0,878 → 0,896). La plausibilidad estricta y la novedad válida dan los mismos valores
+  con las dos semánticas.
+- **Selección y parada temprana:** `seleccion.py` calcula 1-CONF con la misma función, así
+  que esto también entra en la selección de la grilla (29.10, 29.13, 29.14) y en la parada
+  temprana (29.15). No se midió cuánto cambian.
+- `evaluar.py` y `evaluacion/metrics.py` siguen usando pm4py.
+  `experimentos/conformidad_estandar.py` calcula las dos versiones sobre los mismos
+  logs y el mismo modelo, y escribe `conformidad_estandar.csv`. Reproduce exactamente
+  los valores de pm4py de `evaluar.py`.
+- **Pendiente: decisión del usuario** sobre qué conformidad usar en `evaluar.py` y en
+  `seleccion.py` (se relaciona con el cambio 3 de 29.12, CONF con Declare4Py).
+
+**Hallazgo 2: la referencia de tiempos está en otro régimen que el train.**
+- La división es cronológica:
+  - subtrain: inicios del 1-ene al 27-abr-2011;
+  - validación: 28-abr al 18-jun;
+  - test: 20-jun al 13-oct.
+- El ciclo crece a lo largo del log. Por deciles de inicio, la media va de 216 h a
+  1.136 h; el último decil baja a 352 h, porque el log termina el 14-oct.
+- Ciclo medio (mediana) por conjunto:
+
+  | Conjunto | Media | Mediana |
+  |---|---|---|
+  | Subtrain | 377 h | 283 h |
+  | Validación | 846 h | 351 h |
+  | Test | 740 h | 234 h |
+  | Test que cumple r1 | 1.667 h | 1.999 h |
+  | Train filtrado | 563 h | 321 h |
+
+- Por eso el train filtrado ya da un CTD de 1.107 h, y el CTD de los generadores (1.089 a
+  1.661 h) mide sobre todo ese corrimiento.
+- Ciclo medio generado: Dynamics 5,9 h, RULE-GAN 420 h, CVAE 706 h.
+
+**Hallazgo 3: RULE-GAN termina antes de Pay Invoice en el 25,9% de las trazas** (131 de
+505).
+- Las trazas reales que cumplen r1 terminan todas en Pay Invoice. En el train, las que no
+  terminan ahí acaban en Analyze RfQ (93) o Analyze Purchase Requisition (38).
+- 130 de esas 131 terminan en una actividad en la que no termina ninguna traza del train:
+  - Authorize Supplier's Invoice payment: 100;
+  - Release Supplier's Invoice: 17;
+  - Approve Purchase Order for payment: 6;
+  - Settle Dispute With Supplier: 3;
+  - Send Invoice: 2;
+  - Create Purchase Order y Confirm Purchase Order: 1 cada una.
+
+  La restante termina en Analyze RfQ.
+- No es el límite de largo: `max_trace_size` es 45, y estas trazas tienen entre 10 y 27
+  actividades.
+- El modelo DECLARE no tiene restricciones sobre el fin, así que la plausibilidad no lo
+  detecta. Su variante más frecuente es el camino principal real (12,7%).
+
+**Hallazgo 4: la novedad viene casi toda de repeticiones inmediatas que el log real no
+tiene.**
+- En el log completo de PE ninguna traza repite una actividad de forma inmediata (A A):
+  0 de 608.
+- Trazas generadas con al menos una repetición inmediata:
+
+  | Enfoque | Todas | Entre las nuevas | Actividades más repetidas |
+  |---|---|---|---|
+  | Dynamics | 62,2% | 62,2% | Create RfQ, Settle Conditions, Analyze RfQ |
+  | RULE-GAN | 76,2% | 88,9% | Analyze RfQ, Pay Invoice, Release Supplier's Invoice |
+  | CVAE | 49,7% | 94,7% | Amend RfQ, Analyze RfQ |
+
+- El modelo DECLARE (soporte ≥ 0,9) no tiene ninguna restricción que lo impida, así que
+  esas trazas cuentan como novedad válida.
+- Novedad válida con la semántica estándar, sin y con las trazas con repetición
+  inmediata:
+
+  | Enfoque | Con todas | Sin las de repetición inmediata |
+  |---|---|---|
+  | Dynamics | 0,238 ± 0,036 | 0,166 ± 0,037 |
+  | RULE-GAN | 0,606 ± 0,039 | 0,095 ± 0,027 |
+  | CVAE | 0,493 ± 0,043 | 0,006 ± 0,005 |
+  | CVAE + rechazo | 0,499 ± 0,041 | 0,006 ± 0,005 |
+
+- En RE con r1 (29.11, modelo RULE-GAN anterior a la corrección del fin) el log real
+  tampoco tiene repeticiones inmediatas. Las tienen el 15,0% de las trazas de Dynamics
+  (Task C), el 13,1% de las de RULE-GAN (Task E, Task C) y el 0,9% de las de CVAE.
+
+**Variantes de los otros enfoques** (505 trazas por enfoque):
+- **Dynamics:**
+  - 493 variantes; ninguna traza está en el train;
+  - largo medio 26,4 (referencia 21,4);
+  - el 9,5% termina en Settle Conditions, justo al cumplir r1, y el 5,9% en Pay Invoice;
+  - absence(Amend Purchase Requisition) la viola el 47,9%.
+
+  Es el comportamiento de 29.3: al cumplirse la regla, elige la siguiente actividad al
+  azar.
+- **CVAE:**
+  - 42 variantes; el 47,5% de las trazas está en el train;
+  - el camino principal es el 24,8%, y el mismo camino con Analyze RfQ repetido es el 18%;
+  - todas terminan en Pay Invoice.
+  - Con rechazo casi no cambia (cumplen r1: 0,990 → 1).
+
+**Limitaciones de la medición:**
+- **La referencia de fidelidad es chica:** 37 trazas y 18 variantes. El 91,9% de ellas
+  está en el train.
+- **Variantes / trazas depende del tamaño del log.** La referencia tiene 37 trazas y los
+  generados 101 por corrida, así que no se comparan directamente.
+- **Plausibilidad estricta por vecindario vacía:** las 8 restricciones del modelo (soporte
+  ≥ 0,9) no tocan las actividades de r1. Todas son globales, por eso estricta = estricta
+  global.
+- **El entrenamiento de Dynamics no se midió**, porque se usa su modelo publicado.
+- **CVAE se entrena una vez por regla**; RULE-GAN y Dynamics, una vez por log.
+- **CVAE no genera duraciones** (inicio = fin) y no tiene roles.

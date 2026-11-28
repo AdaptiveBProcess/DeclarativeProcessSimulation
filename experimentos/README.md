@@ -34,7 +34,10 @@ experimentos/
     repo/, repo_icpm2024/         clon de CVAE y copia en la versión del paper (no versionados)
     datos/, modelos/, ejecuciones/ (no versionados)
   evaluar.py                      métricas por dimensión de todos los enfoques bajo una regla
-  resultados/<log>/<regla>/       por_corrida.csv, resumen.csv, variantes.csv (versionados)
+  conformidad_estandar.py         CONF y plausibilidad con pm4py y con la semántica estándar
+                                  de DECLARE (diagnóstico, CLOUD.md 29.16)
+  resultados/<log>/<regla>/       por_corrida.csv, resumen.csv, variantes.csv y
+                                  conformidad_estandar.csv (versionados)
 ```
 
 Las ejecuciones quedan en `<enfoque>/ejecuciones/<log>/<regla>/corrida_XX/`, con el
@@ -70,6 +73,7 @@ python experimentos/cvae/generar_regla.py --log RunningExample --regla r1_direct
 
 # 5. Métricas (entorno deep_generator)
 python experimentos/evaluar.py --log RunningExample --regla r1_directly_TaskB_TaskC
+python experimentos/conformidad_estandar.py --log RunningExample --regla r1_directly_TaskB_TaskC
 ```
 
 Para BPIC2012 y Traffic Fines, CVAE usa sus modelos publicados:
