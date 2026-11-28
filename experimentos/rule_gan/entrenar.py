@@ -2,17 +2,25 @@
 Entrena RULE-GAN (GANTrainerV2: Transformer + Time2Vec + WGAN-GP) con la division
 comun y guarda checkpoints para elegir la epoca con la validacion.
 
-Diferencias con dg_training.py -m transformer_wgan (el codigo del entrenador no
-se modifica):
+Diferencias con dg_training.py -m transformer_wgan:
   - Division: se entrena con experimentos/comun/<log>/split/subtrain_caseids.txt
     (train sin la validacion). El test y la validacion no se usan para entrenar.
   - Hiperparametros: por defecto la configuracion final de RULE-GAN, la misma para
     todos los logs (G08 de la grilla; comentarios-cloud/CLOUD.md, seccion 29.14). Se
     pueden cambiar (--config); las busquedas buscar_amplia.py y buscar_grilla.py pasan
     explicitamente la arquitectura de cada configuracion.
-  - Checkpoints: se guardan los pesos del generador cada `cada` epocas en
-    <modelo>/checkpoints/epoca_XXXX.h5 (XXXX = epocas completadas), ademas del
-    generador final que guarda el entrenador.
+  - Checkpoints: se guardan los pesos del generador cada `cada` iteraciones en
+    <modelo>/checkpoints/epoca_XXXX.h5 (XXXX = iteraciones completadas: 101, 201, ...,
+    y la ultima), ademas del generador final que guarda el entrenador. Una iteracion
+    ("epoch" en GANTrainerV2) son n_critic pasos del critico y uno del generador.
+  - Parada temprana (por defecto en la linea de comandos; CLOUD.md 29.15): en cada
+    checkpoint se generan n_gen logs del tamano de la validacion con la temperatura
+    final y se calcula el objetivo de seleccion.py, con cada metrica dividida por la
+    del primer checkpoint. Se detiene tras `paciencia` checkpoints seguidos sin bajar
+    el mejor objetivo, o al llegar a `maximo` iteraciones. El modelo que se usa es el
+    mejor checkpoint (entrenamiento.json, parada_temprana.mejor_iteracion; la curva en
+    parada_temprana.csv). Requiere --conjunto subtrain: la validacion no se entrena.
+    Las busquedas (buscar_amplia.py, buscar_grilla.py) entrenan sin parada.
 
 Las tasas de aprendizaje y las betas de Adam son configurables (lr_d, lr_g, beta_1,
 beta_2). Por defecto valen lo mismo que en V2-V6: critico 1e-4, generador 2e-4,
@@ -22,14 +30,15 @@ El entrenamiento no depende de la regla. En el hold-out, --excluir-regla quita d
 entrenamiento los casos que cumplen la regla.
 
 Uso:
-    python experimentos/rule_gan/entrenar.py --log RunningExample
+    python experimentos/rule_gan/entrenar.py --log RunningExample               # con parada
+    python experimentos/rule_gan/entrenar.py --log RunningExample --sin-parada  # 1000 iteraciones
     python experimentos/rule_gan/entrenar.py --log RunningExample --config '{"d_model": 32}'
 
 Resultado: experimentos/rule_gan/modelos/<log>/<AAAAMMDD_HHMMSS>/
-    gen/ (generador final), checkpoints/, parameters/, entrenamiento.json
+    gen/ (generador al terminar), checkpoints/, parameters/, entrenamiento.json,
+    parada_temprana.csv (con parada)
 """
 import argparse
-import builtins
 import json
 import os
 import random
@@ -65,6 +74,16 @@ HIPERPARAMETROS = {
     "beta_1": 0.0,
     "beta_2": 0.9,
 }
+TEMPERATURA = 0.5   # temperatura de muestreo de la configuracion final
+
+# Parada temprana (CLOUD.md 29.15), la misma en todos los logs. Se evalua en cada
+# checkpoint (cada 100 iteraciones).
+PARADA_TEMPRANA = {
+    "paciencia": 10,       # checkpoints seguidos sin mejorar (1.000 iteraciones)
+    "maximo": 10000,       # iteraciones
+    "temperatura": TEMPERATURA,
+    "n_gen": 5,            # logs generados por evaluacion, del tamano de la validacion
+}
 
 
 def ids(log: str, nombre: str) -> set:
@@ -86,9 +105,12 @@ def _preparar_entrada(log: str, destino: Path) -> Path:
 
 
 def entrenar(log: str, hiper: dict = None, semilla: int = 0, conjunto: str = "subtrain",
-             excluir_regla: str = None, cada: int = 100, salida: Path = None) -> Path:
+             excluir_regla: str = None, cada: int = 100, salida: Path = None,
+             parada: dict = None) -> Path:
     """Entrena y devuelve la carpeta del modelo. `conjunto` = 'subtrain' (seleccion)
-    o 'train' (train completo, sin validacion)."""
+    o 'train' (train completo, sin validacion). Con `parada` (p. ej. PARADA_TEMPRANA)
+    entrena con parada temprana contra la validacion, hasta parada['maximo']
+    iteraciones."""
     import numpy as np
     import tensorflow as tf
     import GenerativeGAN.model_training.gan_trainer_v2 as modulo_v2
@@ -96,6 +118,11 @@ def entrenar(log: str, hiper: dict = None, semilla: int = 0, conjunto: str = "su
     from support_modules import traces_evaluation as te
 
     hiper = {**HIPERPARAMETROS, **(hiper or {})}
+    if parada is not None:
+        if conjunto != "subtrain":
+            raise ValueError("La parada temprana usa la validacion: entrenar con "
+                             "conjunto='subtrain' (o sin parada con el train completo).")
+        hiper["epochs"] = int(parada["maximo"])
     random.seed(semilla)
     np.random.seed(semilla)
     tf.random.set_seed(semilla)
@@ -126,33 +153,50 @@ def entrenar(log: str, hiper: dict = None, semilla: int = 0, conjunto: str = "su
                   f"{self.n_test_cases} test | {len(self.ocultos)} ocultos")
 
         def _train_wgan_gp(self, X, output_path):
-            # El entrenador imprime su progreso cada 25 epocas desde dentro del bucle;
-            # se intercepta ese print (solo en su modulo) para guardar los pesos del
-            # generador sin copiar ni modificar el bucle de entrenamiento.
-            carpeta_ckpt = Path(output_path) / "checkpoints"
-            carpeta_ckpt.mkdir(parents=True, exist_ok=True)
-            self.checkpoints = []
-            entrenador = self
+            self.carpeta_ckpt = Path(output_path) / "checkpoints"
+            self.carpeta_ckpt.mkdir(parents=True, exist_ok=True)
+            self.checkpoints, self.curva = [], []
+            self.ref_objetivo, self.mejor, self.sin_mejora, self.motivo = None, None, 0, None
+            super()._train_wgan_gp(X, output_path)
+            if parada is not None and self.motivo is None:
+                self.motivo = "maximo"
+            if self.checkpoints[-1] != self.iteraciones_entrenadas:
+                raise RuntimeError("El ultimo checkpoint no coincide con la ultima iteracion.")
 
-            def print_con_checkpoint(*args, **kwargs):
-                builtins.print(*args, **kwargs)
-                texto = args[0] if args else ""
-                if isinstance(texto, str) and texto.startswith("[WGAN-GP] epoch "):
-                    epoca = int(texto[len("[WGAN-GP] epoch "):].split("/")[0])
-                    completadas = epoca + 1
-                    if (epoca > 0 and epoca % cada == 0) or completadas == entrenador.epochs:
-                        entrenador.generator.save_weights(
-                            str(carpeta_ckpt / f"epoca_{completadas:04d}.h5"))
-                        entrenador.checkpoints.append(completadas)
+        def _al_completar_iteracion(self, completadas):
+            # Checkpoints en 101, 201, ... y en la ultima iteracion: la misma regla que
+            # usaban las busquedas (guardaban al imprimir el progreso de 100, 200, ...).
+            epoca = completadas - 1
+            if not ((epoca > 0 and epoca % cada == 0) or completadas == self.epochs):
+                return False
+            self.generator.save_weights(str(self.carpeta_ckpt / f"epoca_{completadas:04d}.h5"))
+            self.checkpoints.append(completadas)
+            return parada is not None and self._evaluar_parada(completadas)
 
-            modulo_v2.print = print_con_checkpoint
-            try:
-                super()._train_wgan_gp(X, output_path)
-            finally:
-                del modulo_v2.print
-            if self.epochs not in self.checkpoints:
-                raise RuntimeError("No se guardo el checkpoint final; revisar el formato del "
-                                   "progreso que imprime GANTrainerV2.")
+        def _evaluar_parada(self, completadas):
+            import seleccion as sel
+            t0 = time.time()
+            f = sel.evaluar_configuracion(self.generator, self._model_params("gen"), ref_val,
+                                          parada["temperatura"], int(parada["n_gen"]), semilla)
+            if self.ref_objetivo is None:
+                self.ref_objetivo = {m: float(f[m]) for m in sel.METRICAS}
+            f["objetivo"] = sel.objetivo(f, self.ref_objetivo)
+            mejora = self.mejor is None or f["objetivo"] < self.mejor["objetivo"]
+            if mejora:
+                self.mejor, self.sin_mejora = {"iteracion": completadas, "objetivo": f["objetivo"]}, 0
+            else:
+                self.sin_mejora += 1
+            self.curva.append({"iteracion": completadas,
+                               **{m: f[m] for m in sel.METRICAS + ["pct_vacias"]},
+                               "objetivo": f["objetivo"], "mejora": mejora,
+                               "segundos_evaluacion": round(time.time() - t0, 1)})
+            print(f"[parada] iteracion {completadas}: objetivo {f['objetivo']:.4f} | mejor "
+                  f"{self.mejor['objetivo']:.4f} en {self.mejor['iteracion']} | sin mejorar "
+                  f"{self.sin_mejora}/{parada['paciencia']} | {time.time() - t0:.0f}s", flush=True)
+            if self.sin_mejora >= int(parada["paciencia"]):
+                self.motivo = "paciencia"
+                return True
+            return False
 
     class FeaturesSinConstantes(modulo_v2.FeaturesMannager):
         """scale_feature del entrenador, pero una variable constante queda en 0 en
@@ -171,6 +215,12 @@ def entrenar(log: str, hiper: dict = None, semilla: int = 0, conjunto: str = "su
     entrada = _preparar_entrada(log, AQUI / "modelos" / log / "_entrada")
     base = salida or (AQUI / "modelos" / log)
     base.mkdir(parents=True, exist_ok=True)
+    ref_val = None
+    if parada is not None:
+        if str(AQUI) not in sys.path:
+            sys.path.insert(0, str(AQUI))
+        import seleccion as sel
+        ref_val = sel.referencia(log, base / "modelo_conf.pkl")
     params = {
         **hiper,
         "file_name": f"{log}.csv",
@@ -199,7 +249,17 @@ def entrenar(log: str, hiper: dict = None, semilla: int = 0, conjunto: str = "su
         "n_train": entrenador.n_train_cases, "n_test": entrenador.n_test_cases,
         "excluir_regla": excluir_regla, "casos_ocultos": entrenador.ocultos,
         "segundos": round(time.time() - inicio, 1),
+        "iteraciones": entrenador.iteraciones_entrenadas,
     }
+    if parada is not None:
+        import pandas as pd
+        pd.DataFrame(entrenador.curva).to_csv(carpeta / "parada_temprana.csv", index=False)
+        meta["parada_temprana"] = {
+            **parada, "cada": cada, "motivo": entrenador.motivo,
+            "mejor_iteracion": entrenador.mejor["iteracion"],
+            "mejor_objetivo": entrenador.mejor["objetivo"],
+            "referencia_objetivo": entrenador.ref_objetivo,
+        }
     (carpeta / "entrenamiento.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     print(f"[ok] Modelo RULE-GAN: {carpeta}")
     return carpeta
@@ -224,7 +284,10 @@ if __name__ == "__main__":
     ap.add_argument("--cada", type=int, default=100, help="epocas entre checkpoints")
     ap.add_argument("--excluir-regla", default=None,
                     help="hold-out: entrenar sin los casos que cumplen esta regla")
+    ap.add_argument("--sin-parada", action="store_true",
+                    help="entrenar las iteraciones de HIPERPARAMETROS (1000) sin parada temprana")
     args = ap.parse_args()
     preparar_entorno()
     entrenar(args.log, json.loads(args.config), args.semilla, args.conjunto,
-             args.excluir_regla, args.cada)
+             args.excluir_regla, args.cada,
+             parada=None if args.sin_parada else dict(PARADA_TEMPRANA))

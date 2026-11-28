@@ -2,8 +2,9 @@
 Genera logs con un modelo RULE-GAN entrenado, bajo una regla.
 
 Usa la configuracion final, la misma en todos los logs (comentarios-cloud/CLOUD.md,
-seccion 29.14): el ultimo checkpoint (iteracion 1000) y temperatura 0.5, con la misma
-decodificacion que la seleccion (seleccion.generar_libre: corta en 'end', salta
+secciones 29.14 y 29.15): el mejor checkpoint de la parada temprana (el ultimo si el
+modelo se entreno sin parada) y temperatura 0.5, con la misma decodificacion que la
+seleccion (seleccion.generar_libre: corta en 'end', salta
 'start', reescala duracion y espera). La regla se impone por rechazo: se genera la
 traza completa y se guarda solo si cumple la regla (o si todavia faltan trazas que
 no la cumplen, cuando la regla pide una proporcion menor a 1).
@@ -36,7 +37,7 @@ from pathlib import Path
 AQUI = Path(__file__).resolve().parent
 RAIZ = AQUI.parents[1]
 COMUN = RAIZ / "experimentos" / "comun"
-TEMPERATURA = 0.5   # configuracion final (CLOUD.md 29.14), la misma en todos los logs
+from entrenar import TEMPERATURA  # noqa: E402  configuracion final (CLOUD.md 29.14)
 PRESUPUESTO = 10
 
 
@@ -85,10 +86,11 @@ def generar(log: str, regla_id: str, corridas: int, semilla: int, modelo: str,
     from support_modules import traces_evaluation as te
 
     carpeta = _modelo(log, modelo)
-    epoca = epoca or max(sel.epocas_disponibles(carpeta))
-    gen, mp = sel.cargar_generador(carpeta, epoca)
     ent_path = carpeta / "entrenamiento.json"
     entrenamiento = json.loads(ent_path.read_text(encoding="utf-8")) if ent_path.exists() else {}
+    epoca = (epoca or entrenamiento.get("parada_temprana", {}).get("mejor_iteracion")
+             or max(sel.epocas_disponibles(carpeta)))
+    gen, mp = sel.cargar_generador(carpeta, epoca)
     ini = COMUN / log / "reglas" / f"{regla_id}.ini"
     regla = te.extract_rules(path=str(ini))
     p_pedida = regla["prop_variation"] if regla.get("variation") == "=" else None
@@ -140,7 +142,8 @@ if __name__ == "__main__":
     ap.add_argument("--corridas", type=int, default=1)
     ap.add_argument("--semilla", type=int, default=0)
     ap.add_argument("--modelo", default=None, help="carpeta del modelo (por defecto, la mas reciente)")
-    ap.add_argument("--epoca", type=int, default=None, help="checkpoint (por defecto, el ultimo)")
+    ap.add_argument("--epoca", type=int, default=None,
+                    help="checkpoint (por defecto, el mejor de la parada temprana o el ultimo)")
     ap.add_argument("--temperatura", type=float, default=TEMPERATURA,
                     help=f"temperatura de muestreo (por defecto {TEMPERATURA}, la de la configuracion final)")
     args = ap.parse_args()

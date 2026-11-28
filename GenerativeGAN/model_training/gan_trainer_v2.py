@@ -359,12 +359,22 @@ class GANTrainerV2:
                       f'| BG: {float(bg_loss):.4f} | CT: {float(ct_loss):.4f} '
                       f'| {avg_s:.1f}s/ep | resta ~{remaining/60:.1f}min')
 
+            self.iteraciones_entrenadas = epoch + 1
+            if self._al_completar_iteracion(epoch + 1):
+                print(f'[WGAN-GP] Parada temprana tras {epoch + 1} iteraciones')
+                break
+
+    def _al_completar_iteracion(self, completadas):
+        """Gancho al final de cada iteracion (completadas = iteraciones hechas). Las
+        subclases lo usan para guardar checkpoints y para la parada temprana; si
+        devuelve True, el entrenamiento se detiene. Por defecto no hace nada."""
+        return False
+
     # ── Export ────────────────────────────────────────────────────────────────
 
-    def _export_params(self, output_path, model_file, log_name):
-        params_dir = os.path.join(output_path, 'parameters')
-        os.makedirs(params_dir, exist_ok=True)
-
+    def _model_params(self, model_file):
+        """Parametros del modelo (los de model_parameters.json). Tambien sirve para
+        generar con el generador en memoria durante el entrenamiento."""
         scale_args_clean = {
             feat: {k: float(v) for k, v in args.items()}
             for feat, args in self.scale_args.items()
@@ -401,7 +411,14 @@ class GANTrainerV2:
             'lr_g':            self.lr_g,
             'beta_1':          self.beta_1,
             'beta_2':          self.beta_2,
+            'iteraciones':     getattr(self, 'iteraciones_entrenadas', self.epochs),
         }
+        return model_params
+
+    def _export_params(self, output_path, model_file, log_name):
+        params_dir = os.path.join(output_path, 'parameters')
+        os.makedirs(params_dir, exist_ok=True)
+        model_params = self._model_params(model_file)
         sup.create_json(model_params,
                         os.path.join(params_dir, 'model_parameters.json'))
 

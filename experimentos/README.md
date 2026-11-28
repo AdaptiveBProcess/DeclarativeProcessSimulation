@@ -58,9 +58,9 @@ python experimentos/comun/preparar_logs_dynamics.py
 # 2. Dynamics: generar (sin reentrenar)
 python experimentos/dynamics/generar.py --log RunningExample --regla r1_directly_TaskB_TaskC --corridas 5
 
-# 3. RULE-GAN: entrenar la configuración final (la misma en todos los logs) con el train
-#    completo y generar con el último checkpoint (iteración 1000) y T = 0,5
-python experimentos/rule_gan/entrenar.py --log RunningExample --conjunto train
+# 3. RULE-GAN: entrenar la configuración final (la misma en todos los logs) con parada
+#    temprana contra la validación, y generar con el mejor checkpoint y T = 0,5
+python experimentos/rule_gan/entrenar.py --log RunningExample
 python experimentos/rule_gan/generar.py --log RunningExample --regla r1_directly_TaskB_TaskC --modelo <carpeta> --corridas 5
 
 # 4. CVAE (entorno cvae): entrenar con la etiqueta de la regla y generar, sin y con rechazo
@@ -89,11 +89,22 @@ cronológico del train; `comun/preparar_validacion.py`); el test no se usó.
 | bg_lambda, ct_lambda | 0, 0 (sin pérdidas auxiliares) |
 | Dropout, dimensión latente, lote, pasos del crítico, λ del gradient penalty | 0,1; 64; 32; 5; 10 |
 | Normalización de tiempos, rp_sim | lognorm, 0,85 |
-| Iteraciones | 1.000; se genera con el último checkpoint |
+| Iteraciones | Parada temprana: evaluación en validación cada 100, paciencia 10 evaluaciones, máximo 10.000; se genera con el mejor checkpoint |
 | Temperatura de muestreo | 0,5 |
 
-Son los valores por defecto de `rule_gan/entrenar.py` (`HIPERPARAMETROS`) y de
-`rule_gan/generar.py` (`TEMPERATURA`). Cómo se llegó a ella:
+Son los valores por defecto de `rule_gan/entrenar.py` (`HIPERPARAMETROS`, `TEMPERATURA` y
+`PARADA_TEMPRANA`), que usa `rule_gan/generar.py`.
+
+**Parada temprana** (CLOUD.md 29.15). RULE-GAN se entrena con el subtrain. En cada
+checkpoint (cada 100 iteraciones) genera 5 logs del tamaño de la validación con T = 0,5 y
+calcula el objetivo de `seleccion.py`, con cada métrica dividida por la del primer
+checkpoint. Para tras 10 checkpoints seguidos sin bajar el mejor objetivo, o a las 10.000
+iteraciones, y se genera con el mejor checkpoint (`entrenamiento.json`; la curva queda en
+`parada_temprana.csv`). Como la validación decide la parada, no se entrena con el train
+completo; CVAE también entrena con el subtrain y para con la validación.
+`--sin-parada` entrena 1.000 iteraciones fijas (lo que usan las búsquedas).
+
+Cómo se llegó a la configuración:
 
 1. **Fase 1a: búsqueda amplia** (`buscar_amplia.py`, ya corrida en RunningExample y
    PurchasingExample). TPE con 30 configuraciones distintas por log, sobre el espacio de
@@ -110,8 +121,8 @@ python experimentos/rule_gan/buscar_grilla.py --log RunningExample
 
    Resultados con el fin de traza corregido en `rule_gan/busqueda/<log>/grilla_fin/`.
 3. **Configuración común.** Se toma la configuración con mejor objetivo medio en los
-   dos logs (G08: 0,750 en RE y 0,915 en PE), con la época y la temperatura que eligió
-   la validación en ambos (1.000 y 0,5).
+   dos logs (G08: 0,750 en RE y 0,915 en PE) y la temperatura que eligió la validación
+   en ambos (0,5). La duración del entrenamiento la decide la parada temprana.
 
 **Hiperparámetros de la grilla:**
 
