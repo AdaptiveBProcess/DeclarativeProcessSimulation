@@ -1,12 +1,12 @@
 """
 Genera logs con un modelo RULE-GAN entrenado, bajo una regla.
 
-Usa la configuracion elegida en la validacion (buscar_grilla.py): un checkpoint
-(--epoca) y una temperatura de muestreo (--temperatura), con la misma decodificacion
-que la seleccion (seleccion.generar_libre: corta en 'end', salta 'start', reescala
-duracion y espera). La regla se impone por rechazo: se genera la traza completa y se
-guarda solo si cumple la regla (o si todavia faltan trazas que no la cumplen, cuando
-la regla pide una proporcion menor a 1).
+Usa la configuracion final, la misma en todos los logs (comentarios-cloud/CLOUD.md,
+seccion 29.14): el ultimo checkpoint (iteracion 1000) y temperatura 0.5, con la misma
+decodificacion que la seleccion (seleccion.generar_libre: corta en 'end', salta
+'start', reescala duracion y espera). La regla se impone por rechazo: se genera la
+traza completa y se guarda solo si cumple la regla (o si todavia faltan trazas que
+no la cumplen, cuando la regla pide una proporcion menor a 1).
 
 Para que la comparacion con Dynamics sea pareja:
   - genera tantas trazas como casos de test comunes (107 en RunningExample);
@@ -19,8 +19,7 @@ sobre la secuencia de actividades), la misma semantica que usan las metricas.
 
 Uso:
     python experimentos/rule_gan/generar.py --log RunningExample \
-        --regla r1_directly_TaskB_TaskC --modelo 20261127_180201 --epoca 801 \
-        --temperatura 0.5 --corridas 5
+        --regla r1_directly_TaskB_TaskC --modelo <carpeta> --corridas 5
 
 Cada corrida queda en experimentos/rule_gan/ejecuciones/<log>/<regla>/corrida_XX/:
     <log>.csv            caseid, task, user (= rol generado), start_timestamp, end_timestamp
@@ -37,6 +36,7 @@ from pathlib import Path
 AQUI = Path(__file__).resolve().parent
 RAIZ = AQUI.parents[1]
 COMUN = RAIZ / "experimentos" / "comun"
+TEMPERATURA = 0.5   # configuracion final (CLOUD.md 29.14), la misma en todos los logs
 PRESUPUESTO = 10
 
 
@@ -141,8 +141,8 @@ if __name__ == "__main__":
     ap.add_argument("--semilla", type=int, default=0)
     ap.add_argument("--modelo", default=None, help="carpeta del modelo (por defecto, la mas reciente)")
     ap.add_argument("--epoca", type=int, default=None, help="checkpoint (por defecto, el ultimo)")
-    ap.add_argument("--temperatura", type=float, required=True,
-                    help="la elegida en la validacion (busqueda/<log>/grilla/ensayos.csv)")
+    ap.add_argument("--temperatura", type=float, default=TEMPERATURA,
+                    help=f"temperatura de muestreo (por defecto {TEMPERATURA}, la de la configuracion final)")
     args = ap.parse_args()
 
     sys.stdout.reconfigure(encoding="utf-8")

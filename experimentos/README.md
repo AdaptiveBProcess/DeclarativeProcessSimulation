@@ -19,10 +19,10 @@ experimentos/
     modelos/, ejecuciones/        (no versionados)
   rule_gan/
     entrenar.py
-    generar.py                    checkpoint y temperatura elegidos + rechazo por la regla
+    generar.py                    configuración final (último checkpoint, T = 0,5) + rechazo por la regla
     seleccion.py                  evaluación contra la validación (métricas, objetivo)
     buscar_amplia.py              Fase 1a: búsqueda amplia con TPE (corrida en RE y PE)
-    buscar_grilla.py              Fase 1b: grilla de 12 configuraciones, en cada log
+    buscar_grilla.py              Fase 1b: grilla de 12 configuraciones (corrida en RE y PE)
     busqueda/<log>/<etiqueta>/    ensayos.csv, evaluaciones.csv (versionados)
     modelos/, ejecuciones/        (no versionados; tampoco busqueda/**/modelos/)
   cvae/
@@ -58,11 +58,10 @@ python experimentos/comun/preparar_logs_dynamics.py
 # 2. Dynamics: generar (sin reentrenar)
 python experimentos/dynamics/generar.py --log RunningExample --regla r1_directly_TaskB_TaskC --corridas 5
 
-# 3. RULE-GAN: reentrenar la configuración elegida en la grilla con el train completo
-#    (V4 en RE, 801 iteraciones) y generar con su checkpoint y temperatura
-python experimentos/rule_gan/entrenar.py --log RunningExample --conjunto train --config '{"epochs": 801}'
-python experimentos/rule_gan/generar.py --log RunningExample --regla r1_directly_TaskB_TaskC \
-    --modelo <carpeta> --epoca 801 --temperatura 0.5 --corridas 5
+# 3. RULE-GAN: entrenar la configuración final (la misma en todos los logs) con el train
+#    completo y generar con el último checkpoint (iteración 1000) y T = 0,5
+python experimentos/rule_gan/entrenar.py --log RunningExample --conjunto train
+python experimentos/rule_gan/generar.py --log RunningExample --regla r1_directly_TaskB_TaskC --modelo <carpeta> --corridas 5
 
 # 4. CVAE (entorno cvae): entrenar con la etiqueta de la regla y generar, sin y con rechazo
 python experimentos/cvae/entrenar.py --log RunningExample --regla r1_directly_TaskB_TaskC
@@ -78,13 +77,28 @@ Para BPIC2012 y Traffic Fines, CVAE usa sus modelos publicados:
 
 ## Selección del modelo RULE-GAN
 
-Se elige **una configuración por log**, con la validación (el último 20% cronológico
-del train; `comun/preparar_validacion.py`). El test no se usa para elegir.
+**Configuración final: la misma para todos los logs** (decisión del 2026-11-28;
+`comentarios-cloud/CLOUD.md`, sección 29.14). Es G08 de la grilla, la mejor en conjunto
+en RunningExample y PurchasingExample. Se eligió con la validación (el último 20%
+cronológico del train; `comun/preparar_validacion.py`); el test no se usó.
+
+| Hiperparámetro | Valor |
+|---|---|
+| d_model, bloques, cabezas, ff_dim, time2vec_dim | 64, 3, 4, 128, 16 |
+| Tasas de Adam (crítico, generador), betas | 1e-4, 2e-4; (0; 0,9) |
+| bg_lambda, ct_lambda | 0, 0 (sin pérdidas auxiliares) |
+| Dropout, dimensión latente, lote, pasos del crítico, λ del gradient penalty | 0,1; 64; 32; 5; 10 |
+| Normalización de tiempos, rp_sim | lognorm, 0,85 |
+| Iteraciones | 1.000; se genera con el último checkpoint |
+| Temperatura de muestreo | 0,5 |
+
+Son los valores por defecto de `rule_gan/entrenar.py` (`HIPERPARAMETROS`) y de
+`rule_gan/generar.py` (`TEMPERATURA`). Cómo se llegó a ella:
 
 1. **Fase 1a: búsqueda amplia** (`buscar_amplia.py`, ya corrida en RunningExample y
    PurchasingExample). TPE con 30 configuraciones distintas por log, sobre el espacio de
    V2–V6. Resultados en `rule_gan/busqueda/<log>/seleccion/`.
-2. **Fase 1b: grilla reducida** (`buscar_grilla.py`, en cada log). Con los resultados de
+2. **Fase 1b: grilla reducida** (`buscar_grilla.py`, corrida en RE y PE). Con los resultados de
    la fase 1a se fijaron los hiperparámetros que dieron el mismo mejor valor en ambos
    logs. Quedan 12 configuraciones y se prueban todas. Las que ya se evaluaron en la
    fase 1a se reutilizan (solo se evalúan las temperaturas que faltan).
@@ -93,6 +107,11 @@ del train; `comun/preparar_validacion.py`). El test no se usa para elegir.
 python experimentos/rule_gan/buscar_grilla.py --log RunningExample --plan   # qué se entrena y qué se reutiliza
 python experimentos/rule_gan/buscar_grilla.py --log RunningExample
 ```
+
+   Resultados con el fin de traza corregido en `rule_gan/busqueda/<log>/grilla_fin/`.
+3. **Configuración común.** Se toma la configuración con mejor objetivo medio en los
+   dos logs (G08: 0,750 en RE y 0,915 en PE), con la época y la temperatura que eligió
+   la validación en ambos (1.000 y 0,5).
 
 **Hiperparámetros de la grilla:**
 

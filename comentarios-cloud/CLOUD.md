@@ -2972,3 +2972,71 @@ había.
 
 **Consecuencia:** los resultados de RULE-GAN de 29.11 (r1 en RE) vienen del modelo con
 el error y no se volvieron a generar.
+
+### 29.14 Configuración de RULE-GAN común a todos los logs (2026-11-28)
+
+**Decisión del usuario:** fijar los hiperparámetros de RULE-GAN y usar los mismos en
+todos los logs. Con eso quedan elegidas la arquitectura y la configuración de
+entrenamiento de cada log. Reemplaza la decisión de 29.8 de elegir una configuración por
+log.
+
+**Elección: G08**, la mejor en conjunto en la grilla de 29.13. Cada objetivo es relativo a
+la V4 de su log.
+
+| Config. | Cabezas | ff_dim | Tasas (crítico, generador) | RE (puesto) | PE (puesto) | Medio | Peor |
+|---|---|---|---|---|---|---|---|
+| **G08** | 4 | 128 | (1e-4, 2e-4) | 0,750 (2.º) | 0,915 (1.º) | **0,833** | **0,915** |
+| V4 | 4 | 256 | (1e-4, 2e-4) | 0,752 (3.º) | 0,979 (2.º) | 0,865 | 0,979 |
+| G02 | 2 | 128 | (1e-4, 2e-4) | 0,571 (1.º) | 1,287 (12.º) | 0,929 | 1,287 |
+| G05 | 2 | 256 | (1e-4, 2e-4) | 0,868 (4.º) | 1,094 (6.º) | 0,981 | 1,094 |
+| G12 | 4 | 256 | (4e-4, 1e-4) | 0,982 (5.º) | 1,007 (3.º) | 0,994 | 1,007 |
+
+- G08 es la primera por objetivo medio, por puesto medio (1,5) y por peor caso.
+- En los dos logs, la validación eligió para G08 la última época (1000) y T = 0,5.
+  Quedan fijas.
+
+**Configuración final:**
+
+| Hiperparámetro | Valor |
+|---|---|
+| d_model, bloques, cabezas, ff_dim, time2vec_dim | 64, 3, 4, 128, 16 |
+| Tasas de Adam (crítico, generador), betas | 1e-4, 2e-4; (0; 0,9) |
+| bg_lambda, ct_lambda | 0, 0 |
+| Dropout, dimensión latente, lote, pasos del crítico, λ del gradient penalty | 0,1; 64; 32; 5; 10 |
+| Normalización de tiempos, rp_sim | lognorm, 0,85 |
+| Iteraciones | 1.000; se genera con el último checkpoint |
+| Temperatura de muestreo | 0,5 |
+| Codificación del fin de traza | relleno con `end`, largo máximo + 1 (29.13) |
+
+**Implementación:**
+- `rule_gan/entrenar.py`: `HIPERPARAMETROS` es G08. Respecto de V4 solo cambia
+  `ff_dim` (256 → 128).
+- `rule_gan/generar.py`: `TEMPERATURA = 0,5` por defecto; `--temperatura` ya no es
+  obligatorio. `--epoca` ya usaba el último checkpoint por defecto.
+- `buscar_amplia.py` y `buscar_grilla.py` pasan la arquitectura de cada configuración,
+  así que la V4 de referencia no cambia. Verificado: la primera configuración de
+  `grilla()` sigue teniendo `ff_dim` 256.
+- README de `experimentos/` actualizado (pasos y selección del modelo).
+
+**Límites de la elección:**
+- Se basa en RE y PE. BPIC2012, ConsultaDataMining y Traffic Fines no tienen búsqueda
+  en validación.
+- Las dos últimas variables quedaron en el borde de lo evaluado: 1000 es el último
+  checkpoint y 0,5 la menor temperatura de la grilla.
+- d_model, bloques, time2vec_dim y las λ auxiliares se fijaron con la búsqueda amplia de
+  29.7, entrenada con el error del fin de traza. Después de la corrección solo se
+  reevaluaron cabezas, ff_dim y tasas.
+- En PE, el control-flow sigue lejos del piso real contra real (29.13).
+- **Una iteración** son 5 pasos del crítico con 16 trazas reales cada uno (muestreadas
+  con reemplazo) y 1 paso del generador. 1.000 iteraciones son 80.000 trazas reales
+  muestreadas. En pasadas por el train completo:
+
+  | Log | Casos de train | Pasadas |
+  |---|---|---|
+  | RunningExample | 433 | 185 |
+  | PurchasingExample | 507 | 158 |
+  | ConsultaDataMining | 770 | 104 |
+  | BPIC2012 | 3.747 | 21 |
+  | Traffic Fines | 103.691 | 0,77 |
+
+  Los de BPIC2012 y Traffic Fines dependen de su preprocesamiento, que sigue pendiente.

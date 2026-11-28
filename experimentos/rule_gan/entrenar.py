@@ -6,8 +6,10 @@ Diferencias con dg_training.py -m transformer_wgan (el codigo del entrenador no
 se modifica):
   - Division: se entrena con experimentos/comun/<log>/split/subtrain_caseids.txt
     (train sin la validacion). El test y la validacion no se usan para entrenar.
-  - Hiperparametros: por defecto los de V4; se pueden cambiar (ver HIPERPARAMETROS)
-    para las busquedas de experimentos/rule_gan/buscar_amplia.py y buscar_grilla.py.
+  - Hiperparametros: por defecto la configuracion final de RULE-GAN, la misma para
+    todos los logs (G08 de la grilla; comentarios-cloud/CLOUD.md, seccion 29.14). Se
+    pueden cambiar (--config); las busquedas buscar_amplia.py y buscar_grilla.py pasan
+    explicitamente la arquitectura de cada configuracion.
   - Checkpoints: se guardan los pesos del generador cada `cada` epocas en
     <modelo>/checkpoints/epoca_XXXX.h5 (XXXX = epocas completadas), ademas del
     generador final que guarda el entrenador.
@@ -39,7 +41,9 @@ AQUI = Path(__file__).resolve().parent
 RAIZ = AQUI.parents[1]
 COMUN = RAIZ / "experimentos" / "comun"
 
-# V4: configuracion "v4 CPU" de dg_training.py (transformer_wgan)
+# Configuracion final de RULE-GAN, constante en todos los logs: G08 de la grilla
+# (buscar_grilla.py), la mejor en conjunto en RE y PE. Es V4 ("v4 CPU" de
+# dg_training.py) con ff_dim 128 en lugar de 256.
 HIPERPARAMETROS = {
     "rp_sim": 0.85,
     "norm_method": "lognorm",
@@ -49,7 +53,7 @@ HIPERPARAMETROS = {
     "batch_size": 32,
     "d_model": 64,
     "num_heads": 4,
-    "ff_dim": 256,
+    "ff_dim": 128,
     "num_blocks": 3,
     "dropout": 0.1,
     "time2vec_dim": 16,
@@ -213,7 +217,8 @@ def preparar_entorno() -> None:
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--log", required=True)
-    ap.add_argument("--config", default="{}", help="JSON con hiperparametros que reemplazan a los de V4")
+    ap.add_argument("--config", default="{}",
+                    help="JSON con hiperparametros que reemplazan a los de la configuracion final")
     ap.add_argument("--semilla", type=int, default=0)
     ap.add_argument("--conjunto", default="subtrain", choices=["subtrain", "train"])
     ap.add_argument("--cada", type=int, default=100, help="epocas entre checkpoints")
