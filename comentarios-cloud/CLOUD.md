@@ -3040,3 +3040,65 @@ la V4 de su log.
   | Traffic Fines | 103.691 | 0,77 |
 
   Los de BPIC2012 y Traffic Fines dependen de su preprocesamiento, que sigue pendiente.
+
+### 29.15 Parada temprana de RULE-GAN (2026-11-28)
+
+**Decisión del usuario:** RULE-GAN se entrena con parada temprana, con los mismos valores
+en todos los logs:
+- se evalúa cada 100 iteraciones;
+- se detiene tras 10 evaluaciones seguidas sin mejorar o a las 10.000 iteraciones;
+- se genera con el mejor checkpoint.
+
+La duración resulta por log. Reemplaza las 1.000 iteraciones fijas de 29.14.
+
+**Por qué:**
+- Una iteración muestrea pocas trazas (29.14). 1.000 iteraciones fijas son 185 pasadas
+  por el train en RE y 0,77 en Traffic Fines.
+- En RE y PE, el mejor checkpoint de G08 fue el último (1000).
+- Curva del objetivo de G08 con T = 1, cada 100 iteraciones (grilla de 29.13):
+  - RE baja en todas: 9,89; 4,91; 3,31; 2,61; 1,53; 1,21; 1,08; 1,01; 0,90; 0,81.
+  - PE oscila: 2,99; **1,54**; 1,97; 1,88; 2,08; **1,30**; 1,94; 1,47; **1,11**; **0,98**.
+    Hubo 3 evaluaciones seguidas sin mejorar.
+
+**Early stopping en los otros generadores** (verificado en su código):
+- **Dynamics** (`GenerativeLSTM/model_training/models/model_shared_cat.py`): `EarlyStopping`
+  sobre `val_loss`, paciencia 40 épocas, máximo 200.
+- **CVAE, versión del paper** (`repo_icpm2024`, c3be4b0, `config_example.py`): paciencia
+  100 épocas, mejora mínima 1 (absoluta) en la pérdida de validación, máximo 20.000.
+  La versión nueva del repositorio usa paciencia 500 y mejora mínima del 5%.
+- En una GAN no hay una pérdida de validación equivalente: la del crítico se mide contra un
+  crítico que también cambia, y llega a ser negativa. Por eso el criterio es el objetivo de
+  validación de la selección.
+
+**Implementación:**
+- **`GANTrainerV2`:**
+  - Llama a `_al_completar_iteracion(completadas)` al final de cada iteración; si devuelve
+    True, sale del bucle. Por defecto no hace nada.
+  - `_model_params()` arma el diccionario de `model_parameters.json`, que ahora incluye
+    `iteraciones`.
+- **`rule_gan/entrenar.py`:**
+  - Los checkpoints se guardan desde el gancho, con la misma regla de antes (101, 201, …
+    y la última iteración). Ya no se intercepta el `print` del entrenador.
+  - `PARADA_TEMPRANA` = paciencia 10, máximo 10.000, T = 0,5, 5 logs generados por
+    evaluación (del tamaño de la validación).
+  - En cada checkpoint se calcula el objetivo de `seleccion.py`, con cada métrica dividida
+    por la del primer checkpoint. Mejora = objetivo estrictamente menor que el mejor.
+  - Guarda la curva en `parada_temprana.csv`. En `entrenamiento.json` quedan el motivo
+    (`paciencia` o `maximo`), la mejor iteración, su objetivo y la referencia.
+  - La línea de comandos usa la parada por defecto; `--sin-parada` entrena 1.000
+    iteraciones fijas.
+  - La parada exige `--conjunto subtrain`: como la validación decide la parada, el
+    modelo final se entrena con el subtrain (346 casos en RE, 406 en PE). CVAE también
+    entrena con el subtrain y para con la validación (29.11).
+- **Búsquedas:** `buscar_amplia.py` y `buscar_grilla.py` entrenan sin parada, como antes.
+- **`rule_gan/generar.py`:** usa por defecto la mejor iteración de la parada (el último
+  checkpoint si el modelo no tiene parada). Toma `TEMPERATURA` de `entrenar.py`.
+
+**Verificación** (RE, semilla 0, un entrenamiento por proceso):
+- Dos entrenamientos fijos de 301 iteraciones dan pesos idénticos en 101, 201 y 301
+  (diferencia máxima 0,0). Uno con parada da los mismos pesos: evaluar durante el
+  entrenamiento no altera el entrenamiento.
+- Con paciencia 2 y máximo 601, el objetivo mejoró en todas las evaluaciones (1,00 en
+  101 → 0,19 en 601) y paró por máximo.
+- Con un objetivo forzado que nunca mejora y paciencia 2, paró en 301 por paciencia y
+  eligió 101.
