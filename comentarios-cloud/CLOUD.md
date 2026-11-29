@@ -3411,3 +3411,88 @@ versión más realista y decir por qué.
 | Novedad válida | 0 | 0 | 0 | 0 | 0 |
 
 **No implementadas:** SPE, porque no hay definición en las fuentes, y KL.
+
+### 29.18 Repetición inmediata en el modelo DECLARE y reentreno de RULE-GAN con la selección nueva (2026-11-28)
+
+**Decisiones del usuario:**
+- Agregar al modelo DECLARE las restricciones de repetición inmediata.
+- Reentrenar RULE-GAN con la selección nueva: CONF estándar con todas las plantillas y
+  2GD con inicio y fin.
+- No repetir la grilla: se mantiene la configuración G08 (29.14).
+
+**Cambios:**
+- **Modelo DECLARE** (`evaluacion/metrics.py::_minerful_a_modelo_estandar`).
+  - Para cada actividad se agrega la candidata NotChainSuccession(a, a): a nunca va
+    seguida inmediatamente de a. MINERful no propone restricciones de una actividad
+    consigo misma.
+  - Pasa por el mismo filtro de soporte estándar ≥ 0,9 que las demás.
+  - Ninguna actividad del train se repite seguida, así que entran todas: el modelo
+    queda en 202 restricciones en PE (21 de repetición inmediata) y 40 en RE (5).
+- **`experimentos/rule_gan/seleccion.py`.**
+  - 1-CONF usa el verificador estándar, con el modelo de todas las plantillas minado del
+    subtrain. 2GD usa los bigramas de inicio y fin.
+  - El modelo se guarda en `modelo_conf_estandar.pkl`, para no reusar el
+    `modelo_conf.pkl` de pm4py.
+  - RED (normalizada), CTD, freq_act y div_gap no cambian.
+  - La parada temprana normaliza cada métrica por la del primer checkpoint de la misma
+    corrida, así que no arrastra referencias calculadas con las métricas anteriores.
+- **Dynamics y CVAE no se reentrenan:** Dynamics usa su modelo publicado, y la parada
+  temprana de CVAE usa su propia pérdida de validación, no CONF.
+- **Pruebas:** 78 de 78. Además, `seleccion.metricas` de la validación contra sí misma da
+  0 en todas las métricas, en RE y en PE.
+
+**Reentreno de RULE-GAN** (pipeline en serie: entrenar, generar 5 corridas y evaluar):
+- **PE** (`modelos/PurchasingExample/20261128_215253`). Paró por paciencia en la
+  iteración 4.101, con el mejor checkpoint en la 3.101: lo mismo que con la CONF de
+  pm4py (29.16).
+  - El entrenamiento es determinista: los checkpoints 3.101 y 4.101 son idénticos byte a
+    byte (mismo md5) a los del modelo anterior.
+  - Como también se elige el mismo checkpoint, los logs generados y todas sus métricas
+    salvo la plausibilidad coinciden con 29.17.
+  - Tiempo: 2.626,9 s (antes 2.276,3 s). La evaluación de los checkpoints pasó de 293 s a
+    326 s; el resto de la diferencia es variación del equipo, con el mismo cómputo.
+- **RE** (`modelos/RunningExample/20261128_223704`). Es el primer modelo de RE con G08 y
+  parada temprana. Las corridas evaluadas en 29.17 venían de `20261127_180201`,
+  entrenado antes de 29.14 y 29.15.
+  - Paró por paciencia en la iteración 2.001, con el mejor checkpoint en la 1.001.
+    Tiempo: 198,5 s.
+  - El cambio de resultados mezcla G08, la parada temprana y la selección nueva; no se
+    pueden separar.
+
+**PE con r1, plausibilidad con el modelo de 202 restricciones:**
+
+| Métrica | Train filtrado | Dynamics | RULE-GAN | CVAE | CVAE + rechazo |
+|---|---|---|---|---|---|
+| CONF | 0,999 | 0,843 | 0,978 | 0,996 | 0,996 |
+| CONF_nuevas | — | 0,843 | 0,974 | 0,993 | 0,993 |
+| Plausibilidad estricta | 0,926 | 0,051 | 0,166 | 0,491 | 0,485 |
+| Novedad válida | 0 | 0,051 | 0,024 | 0,006 | 0,006 |
+
+- **Trazas que violan alguna notchainsuccession** (Dynamics / RULE-GAN / CVAE):
+  0,859 / 0,768 / 0,509. Con el modelo de 181 restricciones eran 0,758 / 0,261 / 0,022.
+- **Trazas que violan alguna restricción:** 0,949 / 0,834 / 0,509. En el test que
+  cumple r1, 0,081, todas por atmost1.
+- **La novedad válida de CVAE baja de 0,465 a 0,006:** sus trazas nuevas eran casi todas
+  repeticiones inmediatas de Amend RfQ y Analyze RfQ (29.17).
+
+**RE con r1, RULE-GAN con el modelo nuevo** (los demás enfoques no cambian salvo la
+plausibilidad, que ahora usa 40 restricciones):
+
+| Métrica | Dynamics | RULE-GAN 29.17 | RULE-GAN 29.18 | CVAE | CVAE + rechazo |
+|---|---|---|---|---|---|
+| RED (h) | 0,500 | 0,521 | 0,480 | 0,458 | 0,454 |
+| RED_norm | 0,063 | 0,130 | 0,020 | 0,102 | 0,102 |
+| CTD (h) | 1,163 | 1,140 | 1,105 | 1,301 | 1,279 |
+| 2GD | 0,343 | 0,173 | 0,013 | 0,004 | 0,002 |
+| freq_act | 0,214 | 0,036 | 0,011 | 0,002 | 0,002 |
+| Trazas nuevas | 0,865 | 0,544 | 0,067 | 0,017 | 0,011 |
+| CONF | 0,806 | 0,910 | 0,996 | 0,999 | 0,999 |
+| CONF_nuevas | 0,776 | 0,835 | 0,943 | 0,952 | 0,922 |
+| Plausibilidad estricta | 0,135 | 0,456 | 0,933 | 0,989 | 0,989 |
+| Rol-actividad | 0,731 | 0,910 | 0,997 | — | — |
+| Novedad válida | 0 | 0 | 0 | 0 | 0 |
+| Damerau-Levenshtein (ref. 0) | 0,205 | 0,151 | 0,025 | 0,007 | 0,005 |
+| Intentos por traza | 1,065 | 3,621 | 4,551 | 1,000 | 1,006 |
+
+- La columna RULE-GAN 29.17 usa el modelo de 35 restricciones, así que su CONF y su
+  estricta no son directamente comparables con las de 29.18.

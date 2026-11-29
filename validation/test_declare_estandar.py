@@ -101,10 +101,24 @@ def test_modelo_invierte_familia_succession_y_filtra_con_soporte_estandar():
     trazas = [["Create", "Pay"]] * 9 + [["Create", "X", "Pay"]]
     with pytest.warns(UserWarning, match="semantica estandar"):
         modelo = m._minerful_a_modelo_estandar(mf, 0.9, ["Create", "Pay", "X"], trazas_ref=trazas)
-    assert set(modelo) == {"succession", "notsuccession", "chainresponse"}
+    assert set(modelo) == {"succession", "notsuccession", "chainresponse", "notchainsuccession"}
+    assert set(modelo["notchainsuccession"]) == {("Create", "Create"), ("Pay", "Pay"), ("X", "X")}
     assert ("Create", "Pay") in modelo["succession"]        # MINERful lo escribe al reves
     assert ("Pay", "Create") in modelo["notsuccession"]     # ningun Create despues de Pay
     assert ("Create", "Pay") in modelo["chainresponse"]     # 9 de 10 trazas: se queda
+
+
+def test_modelo_agrega_repeticion_inmediata_solo_si_el_log_no_la_tiene():
+    mf = pd.DataFrame({"Constraint": ["Init(A)"], "Trace support": [1.0]})
+    trazas = [["A", "B", "B"]] + [["A", "B", "A", "C"]] * 9
+    modelo = m._minerful_a_modelo_estandar(mf, 0.9, ["A", "B", "C"], trazas_ref=trazas)
+    # A y C nunca se repiten seguidas; B B aparece en 1 de 10 trazas (soporte 0,9: se queda)
+    assert set(modelo["notchainsuccession"]) == {("A", "A"), ("B", "B"), ("C", "C")}
+    trazas = [["A", "B", "B"]] * 2 + [["A", "B"]] * 8          # B B en 2 de 10: se descarta
+    modelo = m._minerful_a_modelo_estandar(mf, 0.9, ["A", "B"], trazas_ref=trazas)
+    assert set(modelo["notchainsuccession"]) == {("A", "A")}
+    assert de.cumple("notchainsuccession", ("A", "A"), list("ABA"))
+    assert not de.cumple("notchainsuccession", ("A", "A"), list("BAA"))
 
 
 def _log(trazas, horas):

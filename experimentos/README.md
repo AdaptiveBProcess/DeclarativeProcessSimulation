@@ -185,10 +185,11 @@ mejor).
   - **2GD**: con los bigramas de inicio y fin de traza, como `log_distance_measures`,
     pero comparando proporciones y no conteos. **2GD_sin_bordes** no los incluye.
   - **CONF y plausibilidad**: modelo DECLARE con todas las plantillas que propone
-    MINERful y que cumple al menos el 90% de las trazas del train con la semántica
-    estándar (`evaluacion/declare_estandar.py`, no pm4py). **CONF_nuevas** solo usa las
-    trazas generadas que no están en el train.
+    MINERful, más NotChainSuccession(a, a) para cada actividad (repetición inmediata),
+    conservando las que cumple al menos el 90% de las trazas del train con la
+    semántica estándar (`evaluacion/declare_estandar.py`, no pm4py). **CONF_nuevas**
+    solo usa las trazas generadas que no están en el train.
   - **novedad_validada**: de las trazas nuevas, la fracción que aparece en el test que
     cumple la regla.
-  - `seleccion.py` sigue con la CONF de pm4py y el modelo limitado a las plantillas
-    que pm4py sabe chequear, como cuando se entrenaron los modelos actuales.
+  - `seleccion.py` (objetivo de la parada temprana) usa la misma CONF y 2GD con inicio
+    y fin desde CLOUD.md 29.18. Los modelos entrenados antes usaban la CONF de pm4py.

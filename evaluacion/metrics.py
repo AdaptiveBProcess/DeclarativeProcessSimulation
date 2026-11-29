@@ -626,9 +626,10 @@ def _minerful_a_modelo_estandar(rules_df: pd.DataFrame, support_threshold: float
 
     MINERful propone las candidatas: todas sus restricciones con 'Trace support' >=
     support_threshold, de cualquier plantilla que el verificador conozca. Si se pasan
-    las trazas de referencia (trazas_ref), se conservan solo las que cumple al menos
-    support_threshold de ellas con la semantica estandar (con cumplimiento vacio), que
-    es la misma con la que despues se mide.
+    las trazas de referencia (trazas_ref), se agregan las candidatas
+    NotChainSuccession(a, a) de cada actividad (MINERful no las propone) y se conservan
+    solo las que cumple al menos support_threshold de ellas con la semantica estandar
+    (con cumplimiento vacio), que es la misma con la que despues se mide.
 
     Los nombres se leen del string 'Constraint' y se resuelven contra las actividades
     del log: MINERful quita los apostrofos ("Supplier's" sale como "Suppliers").
@@ -685,6 +686,14 @@ def _minerful_a_modelo_estandar(rules_df: pd.DataFrame, support_threshold: float
             from evaluacion.declare_estandar import cumple
         except ImportError:
             from declare_estandar import cumple
+        # MINERful no propone restricciones de una actividad consigo misma. Se agrega como
+        # candidata NotChainSuccession(a, a) (a nunca va seguida inmediatamente de a) para
+        # cada actividad; pasa por el mismo filtro de soporte que las demas.
+        for a in nombres.values():
+            sop = sum(cumple("notchainsuccession", (a, a), t) for t in trazas_ref) / len(trazas_ref)
+            if sop >= support_threshold:
+                modelo.setdefault("notchainsuccession", {})[(a, a)] = {
+                    "support": int(round(sop * 100)), "confidence": int(round(sop * 100))}
         quitadas = Counter()
         for plantilla, claves in list(modelo.items()):
             for c in list(claves):

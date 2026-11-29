@@ -6,9 +6,12 @@ Se evalua el generador base (sin regla): el comportamiento generado debe parecer
 al de la validacion. La regla (opcion d) se ajusta despues, sobre el modelo elegido.
 
 Metricas (todas contra la validacion; menor es mejor):
-    RED, CTD, 2GD          evaluacion/metrics.py
+    RED, CTD               evaluacion/metrics.py (RED normalizada por el ciclo)
+    2GD                    con los bigramas de inicio y fin de traza (CLOUD.md 29.18)
     freq_act               distancia entre frecuencias de actividades
-    1-CONF                 restricciones DECLARE minadas del SUBTRAIN (soporte >= 0.9)
+    1-CONF                 restricciones DECLARE del SUBTRAIN con todas las plantillas y
+                           soporte estandar >= 0.9, verificador estandar (CLOUD.md 29.18;
+                           hasta 29.17 era pm4py con sus plantillas)
     div_gap                |diversidad Damerau-Levenshtein generada - de la validacion|
 Ademas se reporta pct_vacias (trazas vacias descartadas), que no entra al objetivo.
 
@@ -52,11 +55,13 @@ def referencia(log: str, cache: Path) -> dict:
     from evaluacion.metrics import discover_conf_model
     from evaluacion.metricas_cambio import compute_diversidad
     val = _log_comun(log, "val")
+    # Otro nombre que el cache de pm4py (modelo_conf.pkl), para no reusar un modelo viejo
+    cache = cache.with_name(f"{cache.stem}_estandar{cache.suffix}")
     cache.parent.mkdir(parents=True, exist_ok=True)
     if cache.exists():
         modelo_conf = pickle.loads(cache.read_bytes())
     else:
-        modelo_conf, _ = discover_conf_model(_log_comun(log, "subtrain"), 0.9)
+        modelo_conf, _ = discover_conf_model(_log_comun(log, "subtrain"), 0.9, plantillas="todas")
         cache.write_bytes(pickle.dumps(modelo_conf))
     return {
         "val": val,
@@ -164,11 +169,11 @@ def metricas(df_gen: pd.DataFrame, ref: dict) -> dict:
     from evaluacion.metrics import compute_red, compute_ctd, compute_2gd, compute_conf
     from evaluacion.metricas_cambio import compute_freq_actividades, compute_diversidad
     val = ref["val"]
-    conf, _ = compute_conf(val, df_gen, cached_model=ref["modelo_conf"])
+    conf, _ = compute_conf(val, df_gen, cached_model=ref["modelo_conf"], verificador="estandar")
     return {
         "RED": compute_red(val, df_gen),
         "CTD": compute_ctd(val, df_gen),
-        "2GD": compute_2gd(val, df_gen),
+        "2GD": compute_2gd(val, df_gen, bordes=True),
         "freq_act": compute_freq_actividades(val, df_gen),
         "1-CONF": 1.0 - conf,
         "div_gap": abs(compute_diversidad(df_gen)["diversidad_dl"] - ref["div_val"]),
