@@ -5,11 +5,20 @@ condicional, plausibilidad y diversidad.
 
 Referencias (division comun, experimentos/comun/<log>/):
   - train            : novedad (que es nuevo), modelo DECLARE para la plausibilidad
-                       (MINERful, soporte >= 0.9) y pares rol-actividad.
-  - test que cumple  : fidelidad. Es el comportamiento real bajo la regla, que el
-                       generador no vio.
+                       (MINERful, soporte por traza >= 0.9, todas las plantillas) y
+                       pares rol-actividad.
+  - test que cumple  : fidelidad y novedad validada. Es el comportamiento real bajo la
+                       regla, que el generador no vio.
 La regla se evalua con evaluacion.metricas_cambio.cumple_regla sobre la secuencia de
 actividades ordenada por start_timestamp (los empates quedan en el orden del archivo).
+
+Metricas con dos variantes (comentarios-cloud/CLOUD.md, 29.17):
+  - RED      : la de Chapela-Campa et al. (horas desde el inicio del caso, como
+               log_distance_measures); RED_norm: posicion dentro del ciclo, en [0, 1].
+  - 2GD      : con bigramas de inicio y fin de traza; 2GD_sin_bordes: sin ellos.
+  - CONF     : sobre todas las trazas; CONF_nuevas: solo sobre las que no estan en el
+               train (como la nota 8 de Graziosi et al.).
+La conformidad DECLARE usa la semantica estandar (evaluacion/declare_estandar.py).
 
 Filas:
   - un enfoque por carpeta de ejecuciones (Dynamics, RULE-GAN, CVAE, CVAE con rechazo),
@@ -45,10 +54,11 @@ ENFOQUES = {   # nombre: (carpeta del enfoque, sufijo de la carpeta de la regla)
 # Metricas por dimension (para ordenar el resumen)
 DIMENSIONES = {
     "Eficiencia": ["seg_entrenamiento", "seg_generacion", "intentos_por_traza"],
-    "Fidelidad": ["RED", "CTD_horas", "2GD", "freq_act", "2GD_no_tocada", "freq_act_no_tocada"],
-    "Novedad": ["novedad_trazas", "novedad_variantes", "novedad_no_pedida"],
+    "Fidelidad": ["RED", "RED_norm", "CTD_horas", "2GD", "2GD_sin_bordes", "freq_act",
+                  "2GD_no_tocada", "freq_act_no_tocada"],
+    "Novedad": ["novedad_trazas", "novedad_variantes", "novedad_no_pedida", "novedad_validada"],
     "Control condicional": ["prop_cumple"],
-    "Plausibilidad": ["CONF", "plaus_estricta", "plaus_estricta_vecindario",
+    "Plausibilidad": ["CONF", "CONF_nuevas", "plaus_estricta", "plaus_estricta_vecindario",
                       "plaus_estricta_global", "compat_rol_act", "novedad_valida"],
     "Diversidad": ["diversidad_dl", "diversidad_dl_ref", "razon_variantes", "razon_variantes_ref"],
 }
@@ -75,18 +85,28 @@ def _comun(log: str, conjunto: str):
 
 
 def evaluar_log(df_sim, ref: dict, regla: dict) -> dict:
-    from evaluacion.metrics import compute_2gd, compute_conf, compute_ctd, compute_red
-    from evaluacion.metricas_cambio import evaluar_cambio
+    from evaluacion.metrics import (compute_2gd, compute_conf, compute_ctd, compute_red,
+                                    compute_red_horas)
+    from evaluacion.metricas_cambio import evaluar_cambio, trazas
     sim = df_sim.copy()
     if "role" not in sim.columns and "user" in sim.columns and sim["user"].notna().any():
         sim["role"] = sim["user"]                    # los generadores guardan el rol en 'user'
     out = evaluar_cambio(ref["train"], sim, regla, ref["modelo"],
-                         df_ref_fidelidad=ref["test_phi"], p_pedida=1.0)
+                         df_ref_fidelidad=ref["test_phi"], df_ref_novedad=ref["test_phi"],
+                         p_pedida=1.0)
+    nuevas = [c for c, t in trazas(sim).items() if t not in ref["vistas"]]
+    sim_nuevas = sim[sim["caseid"].astype(str).isin(nuevas)]
     out.update({
-        "RED": compute_red(ref["test_phi"], sim),
+        "RED": compute_red_horas(ref["test_phi"], sim),
+        "RED_norm": compute_red(ref["test_phi"], sim),
         "CTD_horas": compute_ctd(ref["test_phi"], sim) / 3600.0,
-        "2GD": compute_2gd(ref["test_phi"], sim),
-        "CONF": compute_conf(ref["train"], sim, cached_model=ref["modelo"])[0],
+        "2GD": compute_2gd(ref["test_phi"], sim, bordes=True),
+        "2GD_sin_bordes": compute_2gd(ref["test_phi"], sim),
+        "CONF": compute_conf(ref["train"], sim, cached_model=ref["modelo"],
+                             verificador="estandar")[0],
+        "CONF_nuevas": (compute_conf(ref["train"], sim_nuevas, cached_model=ref["modelo"],
+                                     verificador="estandar")[0]
+                        if nuevas else float("nan")),
     })
     return out
 
@@ -102,13 +122,13 @@ def evaluar(log: str, regla_id: str) -> None:
     train, test = _comun(log, "train"), _comun(log, "test")
     test_phi, _ = separar_por_regla(test, regla)
     train_phi, _ = separar_por_regla(train, regla)
-    modelo, restricciones = discover_conf_model(train, 0.9)
-    ref = {"train": train, "test_phi": test_phi, "modelo": modelo}
+    modelo, restricciones = discover_conf_model(train, 0.9, plantillas="todas")
+    vistas = set(trazas(train).values())
+    ref = {"train": train, "test_phi": test_phi, "modelo": modelo, "vistas": vistas}
     print(f"[evaluar] {log} / {regla_id}: train {train['caseid'].nunique()} casos, "
           f"test que cumple {test_phi['caseid'].nunique()}, {len(restricciones)} restricciones")
 
     filas, variantes = [], []
-    vistas = set(trazas(train).values())
 
     def _variantes(nombre, df):
         for t, k in Counter(trazas(df).values()).items():

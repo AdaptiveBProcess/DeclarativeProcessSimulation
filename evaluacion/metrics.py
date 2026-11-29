@@ -3,19 +3,35 @@ Metricas de evaluacion para logs de simulacion de procesos de negocio (BPS).
 Basadas en: Graziosi et al. (2024) "Generating the traces you need: A conditional
 generative model for process mining data". arXiv:2411.02131
 
+Graziosi et al. toman RED, CTD y 2GD de Chapela-Campa et al. (BPM 2023), implementadas
+en el paquete log_distance_measures 2.0.0 (el que usa CVAE en
+experimentos/cvae/repo/evaluation/compute_log_distance_measure.py).
+
 Metricas implementadas
 ----------------------
-RED  - Relative Event Distribution   : EMD entre distribuciones de tiempos inter-evento
-CTD  - Cycle Time Distribution       : EMD entre distribuciones de tiempos de ciclo
-2GD  - 2-Gram Distance               : EMD (TVD) entre distribuciones de bigramas
-CONF - Conformance Score             : conformidad promedio contra reglas DECLARE (soporte >= 90%)
+RED       - compute_red_horas : Wasserstein-1 entre las horas (enteras) transcurridas desde
+                                el inicio del caso hasta el inicio de cada evento.
+                                Es la RED de log_distance_measures. En horas.
+RED norm. - compute_red       : Wasserstein-1 entre las posiciones relativas de los inicios
+                                de los eventos dentro del ciclo de su traza, en [0, 1].
+CTD       - compute_ctd       : Wasserstein-1 entre tiempos de ciclo, en segundos
+                                (log_distance_measures usa bins de 1 h; la diferencia
+                                es menor que 1 h).
+2GD       - compute_2gd       : distancia de variacion total entre las distribuciones de
+                                bigramas; con bordes=True agrega los bigramas de inicio y
+                                fin de traza, como log_distance_measures. A diferencia de
+                                ese paquete, compara proporciones y no conteos, para que
+                                el tamano de los logs no cuente.
+CONF      - compute_conf      : promedio por traza de la fraccion de restricciones DECLARE
+                                (minadas con soporte por traza >= 0.9) que la traza cumple.
 
 Convencion de distancias
 ------------------------
-RED  : valor en [0, 1] (EMD Wasserstein-1 entre distribuciones de posicion relativa temporal), menor es mejor
-CTD  : valor en segundos (EMD Wasserstein-1 entre distribuciones de tiempo de ciclo), menor es mejor
-2GD  : valor en [0, 1] (TVD = EMD con coste unitario categorico), menor es mejor
-CONF : valor en [0, 1], MAYOR es mejor
+RED       : horas, menor es mejor
+RED norm. : valor en [0, 1], menor es mejor
+CTD       : segundos, menor es mejor
+2GD       : valor en [0, 1], menor es mejor
+CONF      : valor en [0, 1], MAYOR es mejor
 """
 
 import configparser
@@ -147,9 +163,34 @@ def _get_sorted_traces(df: pd.DataFrame) -> Dict[str, List[str]]:
 # RED - Relative Event Distribution
 # ─────────────────────────────────────────────────────────────────────────────
 
+def compute_red_horas(df_ref: pd.DataFrame, df_sim: pd.DataFrame) -> float:
+    """
+    Relative Event Distribution (RED) de Chapela-Campa et al. (BPM 2023), igual que
+    log_distance_measures.relative_event_distribution_distance con
+    discretize_type=START y discretize_event=discretize_to_hour (la configuracion de
+    CVAE):
+
+        offset(e) = floor((inicio(e) - inicio del caso) / 1 h)
+
+    Se juntan los offsets de todos los eventos de cada log y se devuelve la distancia
+    de Wasserstein-1 entre ambas muestras, en horas. Menor es mejor.
+    """
+    def _offsets(df: pd.DataFrame) -> np.ndarray:
+        sort_col = "start_timestamp" if "start_timestamp" in df.columns else "end_timestamp"
+        inicio = df.groupby("caseid")[sort_col].transform("min")
+        horas = np.floor((df[sort_col] - inicio).dt.total_seconds().values / 3600.0)
+        return horas[np.isfinite(horas)]
+
+    return _emd_continuous(_offsets(df_ref), _offsets(df_sim))
+
+
 def compute_red(df_ref: pd.DataFrame, df_sim: pd.DataFrame) -> float:
     """
-    Relative Event Distribution (RED).
+    Relative Event Distribution normalizada por el ciclo (RED norm.).
+
+    No es la RED de Chapela-Campa et al. (esa es compute_red_horas): aqui el tiempo
+    de cada evento se divide por el ciclo de su traza, asi que no depende de cuanto
+    dura la traza.
 
     Para cada evento dentro de cada traza, calcula en que porcentaje del
     tiempo de vida total de la traza ocurrio ese evento:
@@ -225,13 +266,21 @@ def compute_ctd(df_ref: pd.DataFrame, df_sim: pd.DataFrame) -> float:
 # 2GD - 2-Gram Distance
 # ─────────────────────────────────────────────────────────────────────────────
 
-def compute_2gd(df_ref: pd.DataFrame, df_sim: pd.DataFrame) -> float:
+_INICIO, _FIN = "\x00inicio\x00", "\x00fin\x00"   # no pueden coincidir con una actividad
+
+
+def compute_2gd(df_ref: pd.DataFrame, df_sim: pd.DataFrame, bordes: bool = False) -> float:
     """
     2-Gram Distance (2GD).
 
     Extrae bigramas (pares de actividades consecutivas) de cada traza,
     construye distribuciones de probabilidad y aplica EMD con coste unitario
     entre categorias (= Total Variation Distance).
+
+    bordes=True agrega a cada traza un bigrama de inicio (inicio, primera actividad)
+    y uno de fin (ultima actividad, fin), como _compute_n_grams de
+    log_distance_measures (relleno de n - 1 marcas). Sin bordes, una traza que
+    termina en una actividad equivocada solo pierde el bigrama que le falta.
 
     Resultado en [0, 1]: 0 = distribuciones identicas, 1 = maxima diferencia.
 
@@ -242,6 +291,8 @@ def compute_2gd(df_ref: pd.DataFrame, df_sim: pd.DataFrame) -> float:
         bg: Counter = Counter()
         for _, grp in df.sort_values(["caseid", sort_col]).groupby("caseid", sort=False):
             tasks = grp.sort_values(sort_col, kind="mergesort")["task"].tolist()
+            if bordes:
+                tasks = [_INICIO] + tasks + [_FIN]
             bg.update(zip(tasks[:-1], tasks[1:]))
         return bg
 
@@ -532,14 +583,138 @@ def _minerful_to_pm4py_model(rules_df: pd.DataFrame, support_threshold: float = 
     return model
 
 
+# Plantillas de MINERful -> plantillas del verificador estandar (evaluacion/declare_estandar.py).
+# MINERful separa las negativas por su activacion (NotResponse, NotPrecedence y NotSuccession;
+# NotChainResponse, NotChainPrecedence y NotChainSuccession); con la semantica DECLARE cada
+# grupo se cumple en las mismas trazas, asi que queda como una sola restriccion.
+#
+# Orden de los argumentos del string 'Constraint' (verificado en 29.17 comparando el
+# 'Trace support' de MINERful con el soporte calculado en RE y PE): es el estandar,
+# X(A, B) con A antes que B, salvo en la familia Succession, donde MINERful lo escribe
+# al reves (con el orden invertido, AlternateSuccession, ChainSuccession y NotSuccession
+# reproducen exactamente su soporte en RE). Es la misma inversion que hace
+# _minerful_to_pm4py_model con las columnas Activation/Target.
+#
+# El 'Trace support' de MINERful no cuenta el cumplimiento vacio y sus negativas no
+# siempre coinciden con la semantica DECLARE (en PE, NotSuccession(Amend RfQ, Analyze
+# RfQ) tiene soporte 0,925 en MINERful y 0,6 con la semantica estandar). Por eso el
+# modelo final se filtra con el soporte estandar sobre las trazas de referencia.
+_INVERTIR_TEXTO = {"succession", "alternatesuccession", "chainsuccession", "notsuccession"}
+_MINERFUL_A_ESTANDAR: Dict[str, str] = {
+    "participation": "existence", "existence": "existence", "atleast1": "existence",
+    "absence": "absence", "atmost1": "atmost1", "absence2": "atmost1",
+    "exactly1": "exactly_one", "exactlyone": "exactly_one",
+    "init": "init", "end": "end",
+    "respondedexistence": "responded_existence", "coexistence": "coexistence",
+    "notcoexistence": "noncoexistence",
+    "response": "response", "precedence": "precedence", "succession": "succession",
+    "alternateresponse": "altresponse", "alternateprecedence": "altprecedence",
+    "alternatesuccession": "altsuccession",
+    "chainresponse": "chainresponse", "chainprecedence": "chainprecedence",
+    "chainsuccession": "chainsuccession",
+    "notsuccession": "notsuccession", "notresponse": "notsuccession",
+    "notprecedence": "notsuccession",
+    "notchainsuccession": "notchainsuccession", "notchainresponse": "notchainsuccession",
+    "notchainprecedence": "notchainsuccession",
+}
+
+
+def _minerful_a_modelo_estandar(rules_df: pd.DataFrame, support_threshold: float,
+                                actividades, trazas_ref: Optional[List[List[str]]] = None) -> Dict:
+    """
+    Modelo {plantilla: {clave: conteos}} para el verificador estandar.
+
+    MINERful propone las candidatas: todas sus restricciones con 'Trace support' >=
+    support_threshold, de cualquier plantilla que el verificador conozca. Si se pasan
+    las trazas de referencia (trazas_ref), se conservan solo las que cumple al menos
+    support_threshold de ellas con la semantica estandar (con cumplimiento vacio), que
+    es la misma con la que despues se mide.
+
+    Los nombres se leen del string 'Constraint' y se resuelven contra las actividades
+    del log: MINERful quita los apostrofos ("Supplier's" sale como "Suppliers").
+    Las restricciones con una plantilla desconocida o un nombre que no se resuelve se
+    descartan con un aviso.
+    """
+    def _clave(x: str) -> str:
+        return _re.sub(r"['\"\[\]]", "", str(x)).strip()
+
+    nombres = {_clave(a): str(a) for a in actividades}
+    cols = {c.lower().strip(): c for c in rules_df.columns}
+    soporte = cols.get("trace support") or cols.get("support")
+    modelo: Dict = {}
+    sin_plantilla, sin_nombre = Counter(), []
+    for _, fila in rules_df.iterrows():
+        sop = float(fila[soporte]) if soporte else 1.0
+        if sop < support_threshold:
+            continue
+        texto = str(fila[cols["constraint"]]).strip().strip("'\"").strip()
+        m = _re.match(r"^(\w+)\((.*)\)$", texto)
+        if not m:
+            continue
+        nombre_mf, args = m.group(1), m.group(2)
+        conteo = _re.match(r"^(atleast|atmost)(\d+)$", nombre_mf.lower())
+        plantilla = _MINERFUL_A_ESTANDAR.get(nombre_mf.lower())
+        if plantilla is None and conteo and int(conteo.group(2)) >= 2:
+            plantilla = nombre_mf.lower()
+        if plantilla is None:
+            sin_plantilla[nombre_mf] += 1
+            continue
+        conteos = {"support": int(round(sop * 100)), "confidence": int(round(sop * 100))}
+        if _clave(args) in nombres:                       # unaria
+            modelo.setdefault(plantilla, {})[nombres[_clave(args)]] = conteos
+            continue
+        par = None
+        for k in [i for i, ch in enumerate(args) if ch == ","]:
+            izq, der = _clave(args[:k]), _clave(args[k + 1:])
+            if izq in nombres and der in nombres:
+                par = (nombres[izq], nombres[der])
+                break
+        if par is None:
+            sin_nombre.append(texto)
+            continue
+        if nombre_mf.lower() in _INVERTIR_TEXTO:
+            par = par[::-1]
+        modelo.setdefault(plantilla, {})[par] = conteos
+    if sin_plantilla:
+        warnings.warn(f"Plantillas de MINERful sin verificador (descartadas): {dict(sin_plantilla)}")
+    if sin_nombre:
+        warnings.warn(f"{len(sin_nombre)} restricciones con actividades que no se resuelven "
+                      f"(descartadas), p.ej. {sin_nombre[:3]}")
+    if trazas_ref:
+        try:
+            from evaluacion.declare_estandar import cumple
+        except ImportError:
+            from declare_estandar import cumple
+        quitadas = Counter()
+        for plantilla, claves in list(modelo.items()):
+            for c in list(claves):
+                soporte_std = sum(cumple(plantilla, c, t) for t in trazas_ref) / len(trazas_ref)
+                if soporte_std < support_threshold:
+                    del claves[c]
+                    quitadas[plantilla] += 1
+            if not claves:
+                del modelo[plantilla]
+        if quitadas:
+            warnings.warn(f"Restricciones de MINERful que menos de {support_threshold:.0%} de las "
+                          f"trazas cumple con la semantica estandar (descartadas): {dict(quitadas)}")
+    return modelo
+
+
 def discover_conf_model(
-    df_ref: pd.DataFrame, support_threshold: float = 0.9
+    df_ref: pd.DataFrame, support_threshold: float = 0.9, plantillas: str = "pm4py"
 ) -> Tuple[Dict, List[str]]:
     """
     Fase 1 del pipeline CONF: descubre el modelo DECLARE con MINERful.
 
-    Retorna (pm4py_model, constraint_strings) donde:
-      pm4py_model        : dict en formato pm4py.conformance_declare
+    plantillas:
+      "pm4py" : solo las plantillas que pm4py 2.7 sabe chequear (comportamiento original;
+                lo usan GENESIS y la seleccion de RULE-GAN).
+      "todas" : todas las de MINERful con soporte por traza >= support_threshold
+                (incluye end, atmost1 y las negativas). Requiere el verificador
+                estandar (compute_conf con verificador="estandar").
+
+    Retorna (modelo, constraint_strings) donde:
+      modelo             : dict {plantilla: {clave: conteos}}
       constraint_strings : lista de strings de restricciones (para el reporte)
 
     Usa MINERful si esta disponible; de lo contrario retorna ({}, []).
@@ -552,7 +727,14 @@ def discover_conf_model(
         )
         return {}, []
 
-    pm4py_model = _minerful_to_pm4py_model(rules_df, support_threshold=support_threshold)
+    if plantillas == "todas":
+        pm4py_model = _minerful_a_modelo_estandar(
+            rules_df, support_threshold, df_ref["task"].dropna().unique(),
+            trazas_ref=list(_get_sorted_traces(df_ref).values()))
+    elif plantillas == "pm4py":
+        pm4py_model = _minerful_to_pm4py_model(rules_df, support_threshold=support_threshold)
+    else:
+        raise ValueError(f"plantillas debe ser 'pm4py' o 'todas', no {plantillas!r}")
 
     # Reconstruir strings de las restricciones efectivamente mapeadas al modelo pm4py
     constraint_strings: List[str] = []
@@ -571,9 +753,17 @@ def compute_conf(
     df_sim: pd.DataFrame,
     support_threshold: float = 0.9,
     cached_model: Optional[Dict] = None,
+    verificador: str = "pm4py",
 ) -> Tuple[float, List[str]]:
     """
     Conformance Score (CONF).
+
+    verificador:
+      "pm4py"    : pm4py 2.7 apply_list (comportamiento original; lo usan GENESIS y la
+                   seleccion de RULE-GAN). Tiene los defectos descritos en
+                   evaluacion/declare_estandar.py.
+      "estandar" : semantica DECLARE estandar (evaluacion/declare_estandar.py). Si no se
+                   pasa cached_model, el modelo se mina con plantillas="todas".
 
     Pipeline:
     1. Descubrimiento: MINERful descubre restricciones DECLARE del log de
@@ -598,9 +788,14 @@ def compute_conf(
     """
     import pm4py
 
+    if verificador not in ("pm4py", "estandar"):
+        raise ValueError(f"verificador debe ser 'pm4py' o 'estandar', no {verificador!r}")
+
     # Fase 1: obtener el modelo
     if cached_model is None:
-        cached_model, constraint_strings = discover_conf_model(df_ref, support_threshold)
+        cached_model, constraint_strings = discover_conf_model(
+            df_ref, support_threshold,
+            plantillas="todas" if verificador == "estandar" else "pm4py")
     else:
         # Si el modelo ya esta cacheado, reconstruir los strings solo para el reporte
         constraint_strings = []
@@ -624,9 +819,15 @@ def compute_conf(
     for _, grp in df_sim.sort_values(["caseid", ts_col]).groupby("caseid", sort=False):
         projected_log.append(grp.sort_values(ts_col, kind="mergesort")["task"].tolist())
 
-    # Fase 3: conformance checking con pm4py apply_list (nivel bajo, evita el bug)
+    # Fase 3: conformance checking (pm4py apply_list a nivel bajo, o el verificador estandar)
     try:
-        from pm4py.algo.conformance.declare.variants.classic import apply_list
+        if verificador == "estandar":
+            try:
+                from evaluacion.declare_estandar import apply_list
+            except ImportError:
+                from declare_estandar import apply_list
+        else:
+            from pm4py.algo.conformance.declare.variants.classic import apply_list
         results = apply_list(projected_log, cached_model)
         conf_score = float(np.mean([r.get("dev_fitness", 0.0) for r in results]))
         return conf_score, constraint_strings

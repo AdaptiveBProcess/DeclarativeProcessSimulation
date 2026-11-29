@@ -3301,3 +3301,113 @@ tiene.**
 - **El entrenamiento de Dynamics no se midió**, porque se usa su modelo publicado.
 - **CVAE se entrena una vez por regla**; RULE-GAN y Dynamics, una vez por log.
 - **CVAE no genera duraciones** (inicio = fin) y no tiene roles.
+
+### 29.17 Métricas ajustadas a su definición original y a la semántica DECLARE estándar (2026-11-28)
+
+**Pedido del usuario.** Ajustar el cálculo de las métricas a su documento de definiciones
+(RED, CTD, 2GD, CONF, secuencias únicas, SPE, KL). Donde haya diferencias, elegir la
+versión más realista y decir por qué.
+
+**Origen de las definiciones (verificado):**
+- Graziosi et al. (arXiv 2411.02131) no definen RED, CTD ni 2GD. Las toman de
+  Chapela-Campa et al. (BPM 2023), implementadas en `log_distance_measures` 2.0.0, el
+  paquete que usa `experimentos/cvae/repo/evaluation/compute_log_distance_measure.py`.
+- CONF en Graziosi et al.: "average number of declare constraints satisfied by the
+  generated traces", con restricciones minadas "from the event log with a support of
+  90%". La nota 8 dice que solo se usan las variantes generadas que no están en el train.
+- El repositorio de CVAE mina el modelo DECLARE con Declare4Py sobre el log completo
+  (`dataset_info['FULL']`), no sobre el train.
+- En Graziosi et al., KL solo aparece como regularizador del VAE. SPE no aparece ni ahí
+  ni en el código de `log_distance_measures`.
+
+**Cambios en `experimentos/evaluar.py`:**
+
+| Métrica | Antes | Ahora |
+|---|---|---|
+| RED | Posición del inicio de cada evento dentro del ciclo, en [0, 1] | **RED**: horas enteras desde el inicio del caso, con Wasserstein, igual a `log_distance_measures` con `discretize_type=START` y bins de 1 h. La anterior pasa a **RED_norm**. |
+| 2GD | Variación total entre bigramas, sin inicio ni fin | **2GD**: con los bigramas de inicio y fin de traza, en proporciones. La anterior pasa a **2GD_sin_bordes**. |
+| CONF y plausibilidad | MINERful + pm4py, solo plantillas de pm4py (8 restricciones en PE, 13 en RE) | Todas las plantillas que propone MINERful con soporte ≥ 0,9, filtradas con el soporte estándar ≥ 0,9 en el train; verificador estándar (`evaluacion/declare_estandar.py`). 181 restricciones en PE y 35 en RE. |
+| CONF_nuevas | — | CONF solo sobre las trazas generadas que no están en el train (nota 8 de Graziosi et al.) |
+| novedad_validada | Implementada, sin usar | Fracción de las trazas nuevas que aparecen en el test que cumple la regla |
+| CTD | — | Sin cambio. `log_distance_measures` agrupa en bins de 1 h; la diferencia es menor que 1 h. |
+
+- **Comparación con `log_distance_measures`** (entorno cvae), sobre la corrida 1 de
+  RULE-GAN en PE:
+  - RED: 859,35 h con las dos implementaciones.
+  - 2GD con relleno, normalizada a proporciones: 0,2748 con las dos.
+- **2GD se compara en proporciones y no en conteos**, a diferencia de
+  `log_distance_measures`. Con conteos, el tamaño cuenta (29.12): con la misma
+  distribución, 99 contra 16 trazas da 0,722.
+- **GENESIS y la selección de RULE-GAN no cambian.** `discover_conf_model` y
+  `compute_conf` mantienen por defecto `plantillas="pm4py"` y `verificador="pm4py"`, así
+  que `evaluacion/evaluator.py` y `experimentos/rule_gan/seleccion.py` dan lo mismo
+  que antes.
+- **Pruebas:** `validation/test_declare_estandar.py` (35 pruebas). Pasan 77 de 77 junto
+  con `test_metricas_cambio.py` y `test_plantillas_declare.py`.
+
+**Hechos verificados al armar el modelo con todas las plantillas:**
+- **Plantillas que pm4py descartaba.** En PE, MINERful propone 187 restricciones con
+  soporte por traza ≥ 0,9, y pm4py solo chequeaba 8. Las descartadas eran NotPrecedence
+  51, NotChainSuccession 47, NotChainResponse 47, AtMost1 19, NotResponse 8,
+  NotCoExistence 3, NotSuccession 2 y NotChainPrecedence 2. En RE se descartaban 30 de
+  43, entre ellas End(Task E) y AtMost1 de las 5 actividades.
+- **Nombres con apóstrofo.** MINERful los quita ("Supplier's" sale como "Suppliers").
+  Los nombres se resuelven contra las actividades del log.
+- **Orden de los argumentos en la familia Succession.** El texto de 'Constraint' los
+  trae invertidos. Con el orden invertido, AlternateSuccession, ChainSuccession y
+  NotSuccession reproducen exactamente el soporte de MINERful en RE (8 de 8); con el
+  orden del texto, ninguna. En PE, Succession(Analyze RfQ, Create RfQ) da 0,075 con el
+  orden del texto y 1,0 invertida (MINERful: 0,925). Es la misma inversión que ya hacía
+  `_minerful_to_pm4py_model` con las columnas Activation/Target.
+- **El soporte de MINERful no cuenta el cumplimiento vacío.** Por ejemplo,
+  AlternatePrecedence(Task A, Task C) en RE da 0,506 en MINERful y 1,0 con
+  cumplimiento vacío.
+- **Sus negativas no siempre coinciden con DECLARE.** NotSuccession(Amend RfQ, Analyze
+  RfQ) en PE tiene 0,925 en MINERful y 0,6 con la semántica estándar, en cualquiera de
+  los dos órdenes. Es la única restricción de PE que descarta el filtro.
+- **Negativas agrupadas.** Las variantes que solo difieren en la activación se agrupan:
+  NotResponse, NotPrecedence y NotSuccession en `notsuccession`; las tres Chain en
+  `notchainsuccession`.
+
+**Resultados reevaluados, PE con r1** (media de 5 corridas):
+
+| Métrica | Train filtrado | Dynamics | RULE-GAN | CVAE | CVAE + rechazo |
+|---|---|---|---|---|---|
+| RED (h) | 722,5 | 1.091,5 | 865,6 | 716,8 | 716,6 |
+| RED_norm | 0,085 | 0,154 | 0,096 | 0,101 | 0,101 |
+| CTD (h) | 1.106,7 | 1.661,0 | 1.247,4 | 1.089,4 | 1.089,0 |
+| 2GD | 0,059 | 0,612 | 0,269 | 0,153 | 0,152 |
+| 2GD_sin_bordes | 0,064 | 0,623 | 0,280 | 0,168 | 0,167 |
+| Trazas nuevas | 0 | 1,000 | 0,857 | 0,525 | 0,521 |
+| Novedad validada | — | 0 | 0 | 0 | 0 |
+| CONF | 0,999 | 0,830 | 0,983 | 1,000 | 1,000 |
+| CONF_nuevas | — | 0,830 | 0,981 | 0,999 | 0,999 |
+| Plausibilidad estricta | 0,926 | 0,051 | 0,182 | 0,950 | 0,950 |
+| Novedad válida | 0 | 0,051 | 0,040 | 0,465 | 0,471 |
+
+- **Trazas que violan alguna restricción, por plantilla** (Dynamics / RULE-GAN / CVAE):
+  - atmost1: 0,927 / 0,806 / 0,028;
+  - notchainsuccession: 0,758 / 0,261 / 0,022;
+  - notsuccession: 0,848 / 0,040 / 0.
+  - En el test que cumple r1, solo atmost1: 0,081.
+- **Repeticiones de CVAE que el modelo no detecta.** Sus repeticiones inmediatas son de
+  Amend RfQ (237) y Analyze RfQ (168). Son las 2 actividades de 21 que no tienen
+  atmost1: se repiten en el log real, pero nunca de forma inmediata. MINERful no propone
+  restricciones de una actividad consigo misma.
+- **CONF queda cerca de 1** porque la mayoría de las 181 restricciones son negativas y se
+  cumplen en vacío.
+
+**Resultados reevaluados, RE con r1:**
+
+| Métrica | Train filtrado | Dynamics | RULE-GAN | CVAE | CVAE + rechazo |
+|---|---|---|---|---|---|
+| RED (h) | 0,140 | 0,500 | 0,521 | 0,458 | 0,454 |
+| RED_norm | 0,014 | 0,063 | 0,130 | 0,102 | 0,102 |
+| 2GD | 0 | 0,343 | 0,173 | 0,004 | 0,002 |
+| 2GD_sin_bordes | 0 | 0,284 | 0,153 | 0,005 | 0,003 |
+| CONF | 1,000 | 0,783 | 0,910 | 0,999 | 0,999 |
+| CONF_nuevas | — | 0,749 | 0,835 | 0,962 | 0,936 |
+| Plausibilidad estricta | 1,000 | 0,135 | 0,456 | 0,989 | 0,989 |
+| Novedad válida | 0 | 0 | 0 | 0 | 0 |
+
+**No implementadas:** SPE, porque no hay definición en las fuentes, y KL.

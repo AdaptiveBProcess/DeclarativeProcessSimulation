@@ -34,6 +34,7 @@ experimentos/
     repo/, repo_icpm2024/         clon de CVAE y copia en la versión del paper (no versionados)
     datos/, modelos/, ejecuciones/ (no versionados)
   evaluar.py                      métricas por dimensión de todos los enfoques bajo una regla
+                                  (definiciones: CLOUD.md 29.17)
   conformidad_estandar.py         CONF y plausibilidad con pm4py y con la semántica estándar
                                   de DECLARE (diagnóstico, CLOUD.md 29.16)
   resultados/<log>/<regla>/       por_corrida.csv, resumen.csv, variantes.csv y
@@ -176,3 +177,18 @@ mejor).
   evento (el de inicio): no genera duraciones ni recursos.
 - **Semillas.** Cada corrida fija `random`, `numpy` y `tensorflow` con
   `semilla + corrida - 1`.
+- **Métricas de `evaluar.py`** (CLOUD.md 29.17). La fidelidad se mide contra las trazas
+  de test que cumplen la regla; la novedad, contra el train.
+  - **RED**: la de Chapela-Campa et al., igual a `log_distance_measures` (horas
+    enteras desde el inicio del caso). **RED_norm** es la posición del evento dentro
+    del ciclo de su traza, en [0, 1].
+  - **2GD**: con los bigramas de inicio y fin de traza, como `log_distance_measures`,
+    pero comparando proporciones y no conteos. **2GD_sin_bordes** no los incluye.
+  - **CONF y plausibilidad**: modelo DECLARE con todas las plantillas que propone
+    MINERful y que cumple al menos el 90% de las trazas del train con la semántica
+    estándar (`evaluacion/declare_estandar.py`, no pm4py). **CONF_nuevas** solo usa las
+    trazas generadas que no están en el train.
+  - **novedad_validada**: de las trazas nuevas, la fracción que aparece en el test que
+    cumple la regla.
+  - `seleccion.py` sigue con la CONF de pm4py y el modelo limitado a las plantillas
+    que pm4py sabe chequear, como cuando se entrenaron los modelos actuales.

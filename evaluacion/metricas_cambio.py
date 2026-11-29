@@ -26,7 +26,9 @@ generadores (LSTM de Dynamics y RULE-GAN).
 
 El modelo DECLARE de referencia tiene el formato de pm4py.conformance_declare
 ({plantilla: {clave: conteos}}) y se obtiene con metrics.discover_conf_model
-sobre el log de ENTRENAMIENTO.
+sobre el log de ENTRENAMIENTO. La conformidad se chequea con la semantica estandar
+(evaluacion/declare_estandar.py), que admite tambien end, atmost1 y las plantillas
+negativas (discover_conf_model con plantillas="todas").
 """
 
 import itertools
@@ -234,7 +236,12 @@ def _modelo_de(restricciones: Iterable[Tuple[str, object, dict]]) -> Dict:
 
 
 def _apply_list(secuencias: List[List[str]], modelo: Dict) -> List[dict]:
-    from pm4py.algo.conformance.declare.variants.classic import apply_list
+    """Conformidad con la semantica DECLARE estandar (no pm4py 2.7.17, que evalua mal
+    chainresponse, altresponse y altprecedence; ver evaluacion/declare_estandar.py)."""
+    try:
+        from evaluacion.declare_estandar import apply_list
+    except ImportError:
+        from declare_estandar import apply_list
     return apply_list(secuencias, modelo)
 
 

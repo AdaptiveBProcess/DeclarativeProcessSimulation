@@ -12,7 +12,9 @@ Defectos de pm4py 2.7.17 que expone (comentarios-cloud/CLOUD.md, seccion 29.16):
     como el modelo agrega 'response' vacio cuando hay 'altresponse', nunca se evalua;
   - altprecedence(A, B) marca violacion si hay A sin B (deberia cumplirse en vacio).
 
-No cambia evaluar.py: escribe una tabla aparte.
+La semantica estandar esta en evaluacion/declare_estandar.py, que es la que usa
+evaluar.py desde la seccion 29.17. Este script compara ambas sobre el modelo que pm4py
+sabe chequear (discover_conf_model con plantillas="pm4py") y escribe una tabla aparte.
 
 Uso:
     python experimentos/conformidad_estandar.py --log PurchasingExample \
@@ -30,60 +32,8 @@ from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
 RAIZ = AQUI.parent
-
-
-def _alt_response(t, a, b):
-    """Cada a va seguido de un b, sin otro a antes de ese b."""
-    pendiente = False
-    for x in t:
-        if x == a:
-            if pendiente:
-                return False
-            pendiente = True
-        elif x == b:
-            pendiente = False
-    return not pendiente
-
-
-def _alt_precedence(t, a, b):
-    """Cada b va precedido de un a, sin otro b entre medio."""
-    hay_a = False
-    for x in t:
-        if x == b:
-            if not hay_a:
-                return False
-            hay_a = False
-        elif x == a:
-            hay_a = True
-    return True
-
-
-def cumple(plantilla, clave, t) -> bool:
-    """True si la traza t (lista de actividades) cumple la restriccion."""
-    if plantilla == "absence":
-        return clave not in t
-    if plantilla == "existence":
-        return clave in t
-    if plantilla == "exactly_one":
-        return t.count(clave) == 1
-    if plantilla == "init":
-        return len(t) > 0 and t[0] == clave
-    a, b = clave
-    ia = [i for i, x in enumerate(t) if x == a]
-    ib = [i for i, x in enumerate(t) if x == b]
-    resp = all(any(j > i for j in ib) for i in ia)
-    prec = all(any(i < j for i in ia) for j in ib)
-    cresp = all(i + 1 < len(t) and t[i + 1] == b for i in ia)
-    cprec = all(j > 0 and t[j - 1] == a for j in ib)
-    binarias = {
-        "response": resp, "precedence": prec, "succession": resp and prec,
-        "responded_existence": (not ia) or bool(ib), "coexistence": bool(ia) == bool(ib),
-        "noncoexistence": not (ia and ib),
-        "chainresponse": cresp, "chainprecedence": cprec, "chainsuccession": cresp and cprec,
-        "altresponse": _alt_response(t, a, b), "altprecedence": _alt_precedence(t, a, b),
-        "altsuccession": _alt_response(t, a, b) and _alt_precedence(t, a, b),
-    }
-    return binarias[plantilla]
+sys.path.insert(0, str(RAIZ))
+from evaluacion.declare_estandar import cumple  # noqa: E402
 
 
 def casos_minimos() -> None:
