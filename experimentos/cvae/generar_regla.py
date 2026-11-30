@@ -53,18 +53,20 @@ def _modelo(carpeta_modelo: Path, info: dict):
     return model
 
 
-def _lote(model, info, n: int, carpeta: Path, nombre: str):
-    """Genera n trazas 'deviant'; devuelve el log en formato comun (orden de generacion)."""
+def _lote(model, info, config: dict, carpeta: Path, nombre: str):
+    """Genera config[etiqueta] trazas por etiqueta ('deviant' = cumple la regla); devuelve
+    el log en formato comun (orden de generacion)."""
     import pandas as pd
     from evaluation.generate_log import generate_log
     from generar import _formato_comun
-    generate_log(model, generation_config={"deviant": n}, dataset_info=info,
+    generate_log(model, generation_config=config, dataset_info=info,
                  output_path=str(carpeta), output_name=nombre)
     _formato_comun(carpeta / f"{nombre}.csv", carpeta / f"{nombre}_comun.csv")
     return pd.read_csv(carpeta / f"{nombre}_comun.csv", dtype={"caseid": str})
 
 
-def generar(log: str, regla_id: str, corridas: int, semilla: int, rechazo: bool) -> None:
+def generar(log: str, regla_id: str, corridas: int, semilla: int, rechazo: bool,
+            proporcion_train: bool = False) -> None:
     import numpy as np
     import pandas as pd
     import torch
@@ -80,48 +82,59 @@ def generar(log: str, regla_id: str, corridas: int, semilla: int, rechazo: bool)
     ini = COMUN / log / "reglas" / f"{regla_id}.ini"
     regla = te.extract_rules(path=str(ini))
     n = len((COMUN / log / "split" / "test_caseids.txt").read_text().split())
+    metas, sufijo = {"deviant": n}, ""
+    if proporcion_train:
+        from experimentos import proporcion as pr
+        q = pr.proporcion_entrenamiento(log, regla_id)
+        metas = {"deviant": q["meta_cumplen"], "regular": n - q["meta_cumplen"]}
+        sufijo = pr.SUFIJO
 
     for i in range(1, corridas + 1):
         sem = semilla + i - 1
         random.seed(sem)
         np.random.seed(sem)
         torch.manual_seed(sem)
-        destino = AQUI / "ejecuciones" / log / (regla_id + ("_rechazo" if rechazo else "")) / f"corrida_{i:02d}"
+        destino = AQUI / "ejecuciones" / log / (regla_id + sufijo + ("_rechazo" if rechazo else "")) / f"corrida_{i:02d}"
         if destino.exists():
             shutil.rmtree(destino)
         destino.mkdir(parents=True)
         inicio = datetime.datetime.now()
 
         if not rechazo:
-            df = _lote(model, info, n, destino, "salida_cvae")
+            df = _lote(model, info, metas, destino, "salida_cvae")
             tr = df.groupby("caseid", sort=False)["task"].apply(list)
             conteo = {"intentos": n, "vacias": n - len(tr),
                       "intentos_cumplen": int(sum(cumple_regla(t, regla) for t in tr))}
         else:
-            partes, aceptadas, intentos, cumplen, vacias, k = [], 0, 0, 0, 0, 0
-            while aceptadas < n and intentos < PRESUPUESTO * n:
-                lote = _lote(model, info, n, destino, f"salida_cvae_{k:02d}")
-                tr = lote.groupby("caseid", sort=False)["task"].apply(list)
-                pos = {c: int(c[len("GEN"):]) for c in tr.index}   # indice de generacion
-                ultimo = n - 1
-                for caso, tareas in tr.items():
-                    if cumple_regla(tareas, regla):
-                        cumplen += 1
-                        aceptadas += 1
-                        partes.append(lote[lote["caseid"] == caso].assign(caseid=f"GEN{k:02d}_{pos[caso]:04d}"))
-                        if aceptadas == n:
-                            ultimo = pos[caso]
-                            break
-                examinadas = ultimo + 1
-                vacias += examinadas - sum(1 for c in tr.index if pos[c] <= ultimo)
-                intentos += examinadas
-                k += 1
+            partes, total, intentos, cumplen, vacias, k = [], 0, 0, 0, 0, 0
+            for etiqueta, meta in metas.items():      # cada clase con su meta y presupuesto
+                aceptadas, gastados = 0, 0
+                while aceptadas < meta and gastados < PRESUPUESTO * meta:
+                    lote = _lote(model, info, {etiqueta: meta}, destino, f"salida_cvae_{k:02d}")
+                    tr = lote.groupby("caseid", sort=False)["task"].apply(list)
+                    pos = {c: int(c[len("GEN"):]) for c in tr.index}   # indice de generacion
+                    ultimo = meta - 1
+                    for caso, tareas in tr.items():
+                        si = cumple_regla(tareas, regla)
+                        cumplen += int(si)
+                        if si == (etiqueta == "deviant"):
+                            aceptadas += 1
+                            partes.append(lote[lote["caseid"] == caso].assign(caseid=f"GEN{k:02d}_{pos[caso]:04d}"))
+                            if aceptadas == meta:
+                                ultimo = pos[caso]
+                                break
+                    examinadas = ultimo + 1
+                    vacias += examinadas - sum(1 for c in tr.index if pos[c] <= ultimo)
+                    gastados += examinadas
+                    k += 1
+                intentos += gastados
+                total += aceptadas
             df = pd.concat(partes) if partes else pd.DataFrame(
                 columns=["caseid", "task", "user", "start_timestamp", "end_timestamp", "label"])
             conteo = {"intentos": intentos, "vacias": vacias, "intentos_cumplen": cumplen,
                       "lotes": k}
-            if aceptadas < n:
-                print(f"[aviso] {regla_id}: {aceptadas} de {n} trazas dentro del presupuesto "
+            if total < n:
+                print(f"[aviso] {regla_id}: {total} de {n} trazas dentro del presupuesto "
                       f"(corrida {i}).")
 
         segundos = round((datetime.datetime.now() - inicio).total_seconds(), 1)
@@ -132,7 +145,7 @@ def generar(log: str, regla_id: str, corridas: int, semilla: int, rechazo: bool)
             "corrida": i, "semilla": sem, "codigo": ent.COMMIT,
             "epoca_modelo": entrenamiento["epoca_elegida"],
             "segundos_entrenamiento": entrenamiento["segundos"],
-            "presupuesto": PRESUPUESTO if rechazo else None,
+            "presupuesto": PRESUPUESTO if rechazo else None, "metas": metas,
             "inicio": inicio.isoformat(timespec="seconds"), "segundos": segundos,
             **conteo,
             "n_trazas": int(df["caseid"].nunique()), "n_eventos": int(len(df)),
@@ -149,6 +162,8 @@ if __name__ == "__main__":
     ap.add_argument("--semilla", type=int, default=0)
     ap.add_argument("--rechazo", action="store_true",
                     help="guardar solo las trazas que cumplen la regla (presupuesto 10x)")
+    ap.add_argument("--proporcion-train", action="store_true",
+                    help="pedir por etiqueta la proporcion del subtrain (metodologia de CVAE)")
     args = ap.parse_args()
 
     sys.stdout.reconfigure(encoding="utf-8")
@@ -156,4 +171,4 @@ if __name__ == "__main__":
     os.chdir(REPO)
     sys.path.insert(0, str(REPO))
     sys.path.insert(0, str(AQUI))
-    generar(args.log, args.regla, args.corridas, args.semilla, args.rechazo)
+    generar(args.log, args.regla, args.corridas, args.semilla, args.rechazo, args.proporcion_train)

@@ -1,0 +1,40 @@
+dimension,metrica,train_log (cota),Dynamics,RULE-GAN,CVAE,CVAE + rechazo
+Eficiencia,seg_entrenamiento,,,2626.900 ± 0.000,4741.500 ± 0.000,4741.500 ± 0.000
+Eficiencia,seg_generacion,,111.140 ± 4.512,0.630 ± 0.189,8.340 ± 1.679,9.650 ± 2.913
+Eficiencia,intentos_por_traza,,2.031 ± 0.141,1.295 ± 0.063,1.000 ± 0.000,1.010 ± 0.011
+"Fidelidad, log completo",RED,510.487 ± 262.446,876.450 ± 0.086,645.173 ± 23.409,546.918 ± 33.876,544.469 ± 35.312
+"Fidelidad, log completo",CTD,401.018 ± 213.770,735.013 ± 0.145,486.369 ± 20.208,543.118 ± 28.851,534.870 ± 38.876
+"Fidelidad, log completo",2GD,0.250 ± 0.042,0.583 ± 0.011,0.369 ± 0.011,0.329 ± 0.005,0.328 ± 0.006
+"Fidelidad, log completo",RED_norm,0.062 ± 0.035,0.133 ± 0.001,0.077 ± 0.004,0.088 ± 0.005,0.089 ± 0.005
+"Fidelidad, log completo",2GD_prop,0.159 ± 0.027,0.587 ± 0.010,0.311 ± 0.008,0.240 ± 0.005,0.240 ± 0.006
+"Fidelidad, log completo",freq_act,0.136 ± 0.029,0.193 ± 0.008,0.205 ± 0.012,0.148 ± 0.008,0.147 ± 0.009
+"Fidelidad, trazas que cumplen",RED_cumple,695.778 ± 287.754,1091.577 ± 0.091,859.123 ± 14.916,722.095 ± 35.804,721.465 ± 37.491
+"Fidelidad, trazas que cumplen",CTD_cumple,1067.364 ± 383.544,1661.197 ± 0.202,1239.050 ± 22.965,1096.066 ± 38.103,1095.218 ± 40.423
+"Fidelidad, trazas que cumplen",2GD_prop_cumple,0.064 ± 0.026,0.603 ± 0.014,0.270 ± 0.013,0.150 ± 0.006,0.150 ± 0.006
+"Fidelidad, trazas que cumplen",freq_act_cumple,0.056 ± 0.029,0.226 ± 0.011,0.118 ± 0.005,0.082 ± 0.008,0.082 ± 0.009
+"Fidelidad, trazas que no cumplen",RED_no_cumple,97.179 ± 45.175,107.668 ± 0.152,228.571 ± 130.993,188.413 ± 141.533,175.282 ± 68.893
+"Fidelidad, trazas que no cumplen",CTD_no_cumple,95.389 ± 47.568,202.746 ± 0.122,166.539 ± 54.753,215.861 ± 111.836,244.352 ± 102.245
+"Fidelidad, trazas que no cumplen",2GD_prop_no_cumple,0.186 ± 0.058,0.183 ± 0.061,0.643 ± 0.069,0.324 ± 0.052,0.317 ± 0.041
+"Fidelidad, trazas que no cumplen",freq_act_no_cumple,0.183 ± 0.060,0.130 ± 0.057,0.536 ± 0.060,0.250 ± 0.051,0.244 ± 0.040
+Control condicional,prop_cumple,0.741 ± 0.091,0.772 ± 0.000,0.772 ± 0.000,0.763 ± 0.011,0.772 ± 0.000
+Control condicional,dif_train,0.068 ± 0.063,0.001 ± 0.000,0.001 ± 0.000,0.010 ± 0.011,0.001 ± 0.000
+Control condicional,prop_natural,,,0.602 ± 0.030,,
+Control condicional,cumple_pedidas,,,,0.988 ± 0.014,1.000 ± 0.000
+Control condicional,evita_no_pedidas,,,,1.000 ± 0.000,1.000 ± 0.000
+Novedad,variantes,32.600 ± 2.408,86.700 ± 2.497,79.700 ± 3.234,31.200 ± 2.098,31.300 ± 2.058
+Novedad,variantes_en_train,32.600 ± 2.408,4.800 ± 1.317,4.600 ± 1.174,6.400 ± 1.075,6.300 ± 1.059
+Novedad,variantes_en_test,18.800 ± 1.095,4.300 ± 1.059,4.400 ± 0.966,6.100 ± 0.876,6.000 ± 0.943
+Novedad,novedad_trazas,0.000 ± 0.000,0.843 ± 0.029,0.825 ± 0.037,0.549 ± 0.042,0.550 ± 0.039
+Novedad,novedad_variantes,0.000 ± 0.000,0.945 ± 0.014,0.942 ± 0.014,0.795 ± 0.031,0.799 ± 0.032
+Novedad,novedad_validada,,0.000 ± 0.000,0.000 ± 0.000,0.000 ± 0.000,0.000 ± 0.000
+Plausibilidad,CONF,0.999 ± 0.001,0.881 ± 0.006,0.978 ± 0.001,0.995 ± 0.001,0.995 ± 0.000
+Plausibilidad,CONF_variantes_nuevas,,0.854 ± 0.006,0.971 ± 0.002,0.989 ± 0.001,0.988 ± 0.001
+Plausibilidad,CONF_cumple,0.998 ± 0.000,0.649 ± 0.006,0.878 ± 0.009,0.997 ± 0.001,0.998 ± 0.001
+Plausibilidad,CONF_no_cumple,0.997 ± 0.006,0.984 ± 0.009,0.963 ± 0.010,0.973 ± 0.007,0.969 ± 0.007
+Plausibilidad,plaus_estricta,0.941 ± 0.029,0.207 ± 0.027,0.204 ± 0.039,0.464 ± 0.046,0.455 ± 0.036
+Plausibilidad,compat_rol_act,1.000 ± 0.000,0.484 ± 0.011,0.958 ± 0.006,,
+Plausibilidad,novedad_valida,0.000 ± 0.000,0.050 ± 0.025,0.029 ± 0.011,0.013 ± 0.012,0.005 ± 0.007
+Diversidad,diversidad_dl,0.444 ± 0.082,0.724 ± 0.006,0.484 ± 0.021,0.380 ± 0.007,0.381 ± 0.007
+Diversidad,diversidad_dl_ref,0.595 ± 0.000,0.595 ± 0.000,0.595 ± 0.000,0.595 ± 0.000,0.595 ± 0.000
+Diversidad,razon_variantes,0.323 ± 0.024,0.858 ± 0.025,0.789 ± 0.032,0.309 ± 0.021,0.310 ± 0.020
+Diversidad,razon_variantes_ref,0.267 ± 0.000,0.267 ± 0.000,0.267 ± 0.000,0.267 ± 0.000,0.267 ± 0.000

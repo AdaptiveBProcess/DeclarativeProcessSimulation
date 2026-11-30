@@ -148,3 +148,21 @@ def test_2gd_con_bordes_cuenta_inicio_y_fin():
     assert m.compute_2gd(ref, sim, bordes=True) == pytest.approx(0.4)
     # mismo contenido con otro tamano: 0
     assert m.compute_2gd(ref, _log([list("ABC")] * 3, [[0, 1, 2]] * 3), bordes=True) == 0
+
+
+def test_2gd_conteos_es_la_definicion_de_log_distance_measures():
+    ref = _log([list("ABC")], [[0, 1, 2]])
+    sim = _log([list("ABCD")], [[0, 1, 2, 3]])
+    # {iA, AB, BC, Cf} contra {iA, AB, BC, CD, Df}: 3 diferencias (Cf, CD, Df) sobre 4 + 5
+    assert m.compute_2gd(ref, sim, bordes=True, conteos=True) == pytest.approx(3 / 9)
+    # mismo contenido con el triple de trazas: 8 diferencias sobre 4 + 12 (mide el tamano)
+    triple = _log([list("ABC")] * 3, [[0, 1, 2]] * 3)
+    assert m.compute_2gd(ref, triple, bordes=True, conteos=True) == pytest.approx(8 / 16)
+
+
+def test_ctd_1h_agrupa_en_horas_desde_el_ciclo_mas_corto():
+    ref = _log([list("AB"), list("AB")], [[0, 1], [0, 4]])        # ciclos 1,5 y 4,5 h
+    sim = _log([list("AB"), list("AB")], [[0, 1.2], [0, 6.1]])    # ciclos 1,7 y 6,6 h
+    # desde 1,5 h: 0 y 3 contra 0 y 5 -> (0 + 2) / 2
+    assert m.compute_ctd_1h(ref, sim) == pytest.approx(1.0)
+    assert m.compute_ctd_1h(ref, ref) == 0

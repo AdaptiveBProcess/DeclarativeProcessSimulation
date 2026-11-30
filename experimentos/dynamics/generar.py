@@ -27,12 +27,17 @@ Cada corrida queda en experimentos/dynamics/ejecuciones/<log>/<regla>/corrida_XX
     prediccion.csv         salida cruda del predictor
     similitud.csv          metricas internas del predictor de Dynamics
     regla.ini, meta.json   regla usada y parametros de la corrida
+
+Con --proporcion-train se pide la proporcion de cumplimiento del subtrain
+(experimentos/proporcion.py): las trazas que cumplen salen de la variante con regla y las
+que no, del mismo LSTM sin regla (Random Choice); queda en <regla>_ptrain/.
 """
 import argparse
 import datetime
 import json
 import os
 import random
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -90,15 +95,18 @@ def _limpiar_modelo(carpeta: Path, log: str) -> dict:
 
 def _intentos(carpeta: Path) -> dict:
     """Trazas generadas, cuantas cumplian la regla y cuantas se aceptaron, segun lo que
-    anota predictor_corregido.py (una linea por traza generada). Borra las anotaciones."""
+    anota predictor_corregido.py (una linea por traza generada). Tambien, de las generadas
+    sin regla, cuantas la cumplian. Borra las anotaciones."""
     carpeta_i = carpeta / "parameters" / "intentos"
     filas = []
     if carpeta_i.exists():
         for p in carpeta_i.glob("*.txt"):
             filas += [tuple(map(int, l.split(","))) for l in p.read_text().split()]
         shutil.rmtree(carpeta_i)
-    return {"intentos": len(filas), "intentos_cumplen": sum(c for c, _ in filas),
-            "intentos_aceptados": sum(a for _, a in filas)}
+    sin = [f for f in filas if not f[2]]
+    return {"intentos": len(filas), "intentos_cumplen": sum(f[0] for f in filas),
+            "intentos_aceptados": sum(f[1] for f in filas),
+            "intentos_sin_regla": len(sin), "intentos_sin_regla_cumplen": sum(f[0] for f in sin)}
 
 
 def _limpiar_log(destino: Path, log: str) -> dict:
@@ -117,7 +125,7 @@ def _limpiar_log(destino: Path, log: str) -> dict:
 
 
 def generar(log: str, regla: str, corridas: int, semilla: int, variante: str,
-            publicado: bool) -> None:
+            publicado: bool, proporcion_train: bool = False) -> None:
     import numpy as np
     import tensorflow as tf
     from GenerativeLSTM.model_prediction import event_log_predictor as elp
@@ -132,17 +140,28 @@ def generar(log: str, regla: str, corridas: int, semilla: int, variante: str,
     if not ini.exists():
         sys.exit(f"[error] No existe la regla {ini}")
 
+    q, sufijo = None, ""
+    if proporcion_train:
+        from experimentos import proporcion as prop
+        q, sufijo = prop.proporcion_entrenamiento(log, regla), prop.SUFIJO
+        EventLogPredictorCorregido.RESTO_SIN_REGLA = True
+
     for i in range(1, corridas + 1):
         sem = semilla + i - 1
         random.seed(sem)
         np.random.seed(sem)
         tf.random.set_seed(sem)
 
-        carpeta_regla = regla + ("_publicado" if publicado else "")
+        carpeta_regla = regla + ("_publicado" if publicado else "") + sufijo
         destino = AQUI / "ejecuciones" / log / carpeta_regla / f"corrida_{i:02d}"
         if destino.exists():
             shutil.rmtree(destino)
         destino.mkdir(parents=True)
+        ini_corrida = destino / "regla.ini"
+        texto = ini.read_text(encoding="utf-8")
+        if q:
+            texto = re.sub(r"(?m)^variation\s*=.*$", f"variation = ={q['p']:.6f}", texto)
+        ini_corrida.write_text(texto, encoding="utf-8")
 
         _intentos(carpeta_modelo)              # descarta anotaciones de una corrida cortada
         inicio = datetime.datetime.now()
@@ -150,17 +169,17 @@ def generar(log: str, regla: str, corridas: int, semilla: int, variante: str,
             _parametros(log, carpeta_modelo.name, variante),
             input_folder=str(carpeta_modelo.parent),
             output_folder=str(destino),
-            rules_path=str(ini),
+            rules_path=str(ini_corrida),
         )
         segundos = round((datetime.datetime.now() - inicio).total_seconds(), 1)
         intentos = _intentos(carpeta_modelo)
         for nombre, p in _limpiar_modelo(carpeta_modelo, log).items():
             shutil.move(str(p), str(destino / nombre))
-        shutil.copy(ini, destino / "regla.ini")
         meta = {
             "enfoque": "dynamics", "log": log, "regla": regla, "corrida": i,
             "semilla": sem, "variante": variante, "modelo": carpeta_modelo.name,
             "correccion_B": not publicado,
+            "p_pedida": q["p"] if q else 1.0, "resto_sin_regla": bool(q),
             "inicio": inicio.isoformat(timespec="seconds"),
             "segundos": segundos,
             **(intentos if not publicado else {}),
@@ -179,11 +198,16 @@ if __name__ == "__main__":
     ap.add_argument("--variante", default="Rules Based Random Choice")
     ap.add_argument("--publicado", action="store_true",
                     help="correr el generador tal como esta publicado (sin la correccion B)")
+    ap.add_argument("--proporcion-train", action="store_true",
+                    help="pedir la proporcion de cumplimiento del subtrain (metodologia de CVAE)")
     args = ap.parse_args()
+    if args.publicado and args.proporcion_train:
+        ap.error("--proporcion-train necesita la correccion B (sin --publicado)")
 
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
     os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
     os.chdir(RAIZ)                  # el predictor usa rutas relativas a la raiz del repo
     sys.path.insert(0, str(RAIZ))
-    generar(args.log, args.regla, args.corridas, args.semilla, args.variante, args.publicado)
+    generar(args.log, args.regla, args.corridas, args.semilla, args.variante, args.publicado,
+            args.proporcion_train)

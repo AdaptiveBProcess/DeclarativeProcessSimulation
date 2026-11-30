@@ -262,6 +262,24 @@ def compute_ctd(df_ref: pd.DataFrame, df_sim: pd.DataFrame) -> float:
     return _emd_continuous(ct_ref, ct_sim)
 
 
+def compute_ctd_1h(df_ref: pd.DataFrame, df_sim: pd.DataFrame) -> float:
+    """
+    CTD igual que log_distance_measures.cycle_time_distribution_distance con bin_size de
+    1 h (la configuracion de CVAE): los ciclos se agrupan en horas enteras contadas desde
+    el ciclo mas corto de los dos logs, y se devuelve Wasserstein-1 entre los grupos, en
+    horas. Menor es mejor.
+    """
+    def _ciclos(df: pd.DataFrame) -> np.ndarray:
+        g = df.groupby("caseid").agg(s=("start_timestamp", "min"), e=("end_timestamp", "max"))
+        return (g["e"] - g["s"]).dt.total_seconds().dropna().values
+
+    ref, sim = _ciclos(df_ref), _ciclos(df_sim)
+    if len(ref) == 0 or len(sim) == 0:
+        return float("nan")
+    minimo = min(ref.min(), sim.min())
+    return _emd_continuous(np.floor((ref - minimo) / 3600.0), np.floor((sim - minimo) / 3600.0))
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # 2GD - 2-Gram Distance
 # ─────────────────────────────────────────────────────────────────────────────
@@ -269,7 +287,8 @@ def compute_ctd(df_ref: pd.DataFrame, df_sim: pd.DataFrame) -> float:
 _INICIO, _FIN = "\x00inicio\x00", "\x00fin\x00"   # no pueden coincidir con una actividad
 
 
-def compute_2gd(df_ref: pd.DataFrame, df_sim: pd.DataFrame, bordes: bool = False) -> float:
+def compute_2gd(df_ref: pd.DataFrame, df_sim: pd.DataFrame, bordes: bool = False,
+                conteos: bool = False) -> float:
     """
     2-Gram Distance (2GD).
 
@@ -281,6 +300,10 @@ def compute_2gd(df_ref: pd.DataFrame, df_sim: pd.DataFrame, bordes: bool = False
     y uno de fin (ultima actividad, fin), como _compute_n_grams de
     log_distance_measures (relleno de n - 1 marcas). Sin bordes, una traza que
     termina en una actividad equivocada solo pierde el bigrama que le falta.
+
+    conteos=True compara conteos y no proporciones: suma de |diferencias| / (total 1 +
+    total 2), la definicion exacta de log_distance_measures (con bordes=True). Solo tiene
+    sentido con logs del mismo numero de trazas: si no, mide el tamano.
 
     Resultado en [0, 1]: 0 = distribuciones identicas, 1 = maxima diferencia.
 
@@ -305,6 +328,9 @@ def compute_2gd(df_ref: pd.DataFrame, df_sim: pd.DataFrame, bordes: bool = False
 
     v_ref = np.array([bg_ref.get(k, 0) for k in all_keys], dtype=float)
     v_sim = np.array([bg_sim.get(k, 0) for k in all_keys], dtype=float)
+
+    if conteos:
+        return float(np.abs(v_ref - v_sim).sum() / (v_ref.sum() + v_sim.sum()))
 
     p = v_ref / v_ref.sum() if v_ref.sum() > 0 else v_ref
     q = v_sim / v_sim.sum() if v_sim.sum() > 0 else v_sim

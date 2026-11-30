@@ -35,6 +35,9 @@ experimentos/
     datos/, modelos/, ejecuciones/ (no versionados)
   evaluar.py                      métricas por dimensión de todos los enfoques bajo una regla
                                   (definiciones: CLOUD.md 29.17)
+  proporcion.py                   proporción de cumplimiento del subtrain (CLOUD.md 29.19)
+  evaluar_proporcion.py           métricas con el tamaño del test y la proporción del training,
+                                  como CVAE (CLOUD.md 29.19)
   conformidad_estandar.py         CONF y plausibilidad con pm4py y con la semántica estándar
                                   de DECLARE (diagnóstico, CLOUD.md 29.16)
   resultados/<log>/<regla>/       por_corrida.csv, resumen.csv, variantes.csv y
@@ -76,6 +79,11 @@ python experimentos/cvae/generar_regla.py --log RunningExample --regla r1_direct
 python experimentos/evaluar.py --log RunningExample --regla r1_directly_TaskB_TaskC
 python experimentos/conformidad_estandar.py --log RunningExample --regla r1_directly_TaskB_TaskC
 ```
+
+Con el tamaño del test y la proporción del training (CLOUD.md 29.19): los mismos comandos
+de generación con `--corridas 10 --proporcion-train`, y después
+`python experimentos/evaluar_proporcion.py --log RunningExample --regla r1_directly_TaskB_TaskC`.
+Las corridas y los resultados quedan en `<regla>_ptrain/`.
 
 Para BPIC2012 y Traffic Fines, CVAE usa sus modelos publicados:
 `python experimentos/cvae/generar.py --dataset bpic2012_a --corridas 3`.

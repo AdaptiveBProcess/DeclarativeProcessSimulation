@@ -3496,3 +3496,110 @@ plausibilidad, que ahora usa 40 restricciones):
 
 - La columna RULE-GAN 29.17 usa el modelo de 35 restricciones, así que su CONF y su
   estricta no son directamente comparables con las de 29.18.
+
+### 29.19 PE y RE con el tamaño del test y la proporción del training (metodología de CVAE) (2026-11-30)
+
+**Pedido del usuario.** Volver a ejecutar PE y RE con logs generados del mismo tamaño que
+el test y con el conditional ratio del training, siguiendo la metodología de evaluación de
+CVAE.
+
+**Metodología de Graziosi et al. (verificada en el texto, arXiv 2411.02131):**
+- Sec. V-B: 10 logs por modelo; "Each generated log contains the same number of traces as
+  the corresponding test set"; "... to reproduce the same conditional ratio found in the
+  training log".
+- Sec. V-C: RED, CTD y 2GD contra el test. Sec. VI: también por separado en los dos
+  subconjuntos (por etiqueta).
+- Sec. V-D, cota train_log: train + validación en cuatro bloques cronológicos del tamaño
+  del test.
+- Tabla IV: proporción recalculada a posteriori. En sus logs, training y test difieren a lo
+  sumo en 3,3 puntos.
+
+**Aplicación:**
+
+| | PE | RE |
+|---|---|---|
+| Trazas por log (test) | 101 | 107 |
+| Proporción pedida (subtrain) | 314/406 = 77,3% → 78 trazas | 78/346 = 22,5% → 24 trazas |
+| Proporción del test | 37/101 = 36,6% | 16/107 = 15,0% |
+| Variantes del test (en el train) | 27 (24) | 3 (3) |
+| Bloques de train_log | 5 | 4 |
+
+- Su "training" no incluye la validación, así que equivale a nuestro subtrain.
+- No se reentrenó nada. Modelos: RULE-GAN `20261128_215253` (PE) y `20261128_223704` (RE),
+  los CVAE de r1 y los publicados de Dynamics.
+- **Código:**
+  - `experimentos/proporcion.py`, y `--proporcion-train` en los tres generadores. Las
+    corridas quedan en `<regla>_ptrain[_rechazo]/`.
+  - `experimentos/evaluar_proporcion.py`.
+  - `compute_ctd_1h` y `compute_2gd(conteos=True)` en `evaluacion/metrics.py`.
+- **Dynamics.** Con la variante con regla, en RE cumplieron los 570 intentos de 29.18, así
+  que no puede generar trazas que no cumplen. Las que cumplen salen de esa variante y las
+  que no, del mismo LSTM sin regla (`Random Choice`).
+  - En este modo se quitan los marcadores start/end antes de evaluar la regla y se
+    descartan las trazas vacías.
+  - La generación para cuando cada clase llega a su meta. Antes contaba el total, y con
+    procesos en paralelo cortaba antes de completar la otra clase. Con 100% no cambia.
+- **CONF** se sigue minando del train y no del log completo (29.17).
+
+**Verificaciones:**
+- RED y CTD coinciden con `log_distance_measures` en los cuatro enfoques y los dos logs
+  (corrida 1). 2GD también en PE.
+- En RE, 2GD coincide si los eventos con el mismo inicio se ordenan igual: el paquete los
+  ordena por fin y nosotros respetamos el orden del archivo. C y D empiezan a la vez en 30
+  de 107 trazas del test.
+- **r1 en RE depende de ese orden.** Cumplen 78/21/16 (subtrain/val/test) con el orden del
+  archivo y 124/36/34 ordenando los empates por fin.
+- Los 80 logs tienen el tamaño del test y la proporción pedida, salvo CVAE sin rechazo en
+  PE (75 a 78 de 101).
+- El escenario del 100% no cambia: la corrida 1 de RULE-GAN, CVAE y CVAE + rechazo en PE
+  sale idéntica. Pruebas: 80 de 80.
+
+**Resultados** (media de 10 logs; desviaciones en `resumen.csv`):
+
+| | Métrica | train_log | Dynamics | RULE-GAN | CVAE | CVAE + rechazo |
+|---|---|---|---|---|---|---|
+| PE, completo | RED (h) | 510,5 | 876,5 | 645,2 | 546,9 | 544,5 |
+| | CTD (h) | 401,0 | 735,0 | 486,4 | 543,1 | 534,9 |
+| | 2GD | 0,250 | 0,583 | 0,369 | 0,329 | 0,328 |
+| | RED normalizada | 0,062 | 0,133 | 0,077 | 0,088 | 0,089 |
+| | freq_act | 0,136 | 0,193 | 0,205 | 0,148 | 0,147 |
+| PE, cumplen | 2GD (proporciones) | 0,064 | 0,603 | 0,270 | 0,150 | 0,150 |
+| | CTD (h) | 1.067,4 | 1.661,2 | 1.239,0 | 1.096,1 | 1.095,2 |
+| PE, no cumplen | 2GD (proporciones) | 0,186 | 0,183 | 0,643 | 0,324 | 0,317 |
+| | CTD (h) | 95,4 | 202,7 | 166,5 | 215,9 | 244,4 |
+| PE | Plausibilidad estricta | 0,941 | 0,207 | 0,204 | 0,464 | 0,455 |
+| | Trazas nuevas | 0 | 0,843 | 0,825 | 0,549 | 0,550 |
+| | Damerau-Levenshtein (test 0,595) | 0,444 | 0,724 | 0,484 | 0,380 | 0,381 |
+| | Variantes por traza (test 0,267) | 0,323 | 0,858 | 0,789 | 0,309 | 0,310 |
+| RE, completo | RED (h) | 0,333 | 0,319 | 0,294 | 0,280 | 0,280 |
+| | CTD (h) | 1,161 | 0,617 | 0,586 | 0,644 | 0,644 |
+| | 2GD | 0,032 | 0,170 | 0,031 | 0,040 | 0,040 |
+| | RED normalizada | 0,017 | 0,067 | 0,014 | 0,118 | 0,118 |
+| | freq_act | 0,020 | 0,091 | 0,020 | 0,023 | 0,023 |
+| RE, cumplen | 2GD (proporciones) | 0 | 0,338 | 0,011 | 0,002 | 0,002 |
+| RE, no cumplen | 2GD (proporciones) | 0,013 | 0,137 | 0,014 | 0,052 | 0,052 |
+| RE | Plausibilidad estricta | 1,000 | 0,625 | 0,974 | 0,991 | 0,991 |
+| | Trazas nuevas | 0 | 0,375 | 0,026 | 0,009 | 0,009 |
+
+**Hallazgos:**
+1. **En PE, la distancia al test completo mide sobre todo la diferencia de proporción.**
+   - Un generador perfecto por clase, con la proporción del training, sacaría 2GD 0,285,
+     CTD 594 h, RED 171 h y freq_act 0,120 (`efecto_proporcion.csv`).
+   - En RE: 2GD 0,026 y CTD 0,08 h.
+2. **Control.**
+   - CVAE cumple cuando se le pide en 98,8% (PE) y 100% (RE), y no cumple cuando no se le
+     pide en 100%.
+   - Sin descartar, RULE-GAN cumple r1 en 60,2% en PE (subtrain 77,3%) y 23,2% en RE
+     (22,5%).
+3. **Las trazas de RULE-GAN que no cumplen en PE.** Tienen 11,7 actividades de media
+   (reales: 4,5 en train y 3,5 en test), 25% pasa por Choose best option (reales: 0%) y
+   23% termina en Pay Invoice.
+4. **En PE, cumplir r1 equivale a terminar la compra.** Las 413 trazas que cumplen terminan
+   en Pay Invoice, y las 195 que no, en Analyze RfQ o Analyze Purchase Requisition. El
+   cumplimiento baja de 90% en el primer decil de inicio a 23% en el último; no se estudió
+   la causa.
+5. **Novedad validada 0 en todos.** En RE no puede dar otra cosa, porque las 3 variantes
+   del test están en el train. En PE solo 3 de 27 no están.
+6. **Variantes por traza depende del tamaño del log.** Con submuestras de 37 trazas, en el
+   escenario del 100% de PE: CVAE 0,336 y RULE-GAN 0,831 (referencia 0,486), contra 0,196
+   y 0,752 con 101 trazas. Aquí los tamaños son iguales y se puede comparar.

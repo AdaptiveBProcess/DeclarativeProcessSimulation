@@ -36,6 +36,7 @@ from GenerativeLSTM.model_prediction import event_log_predictor as elp
 from support_modules import traces_evaluation as te
 
 PRESUPUESTO = 10
+MARCADORES = ['Start', 'End', 'start', 'end']
 
 
 def _meta(parms):
@@ -60,13 +61,13 @@ def carpeta_intentos(traces_gen_path):
     return os.path.join(os.path.dirname(os.path.normpath(traces_gen_path)), 'intentos')
 
 
-def _registrar_intento(parms, cond, acepta):
-    """Una linea por traza generada: cumple la regla (0/1), aceptada (0/1). Solo mide
-    la eficiencia; no cambia la generacion."""
+def _registrar_intento(parms, cond, acepta, con_regla=True):
+    """Una linea por traza generada: cumple la regla (0/1), aceptada (0/1), generada con la
+    variante con regla (0/1). Solo mide la eficiencia; no cambia la generacion."""
     carpeta = carpeta_intentos(parms['traces_gen_path'])
     os.makedirs(carpeta, exist_ok=True)
     with open(os.path.join(carpeta, f'{os.getpid()}.txt'), 'a') as f:
-        f.write(f'{int(bool(cond))},{int(bool(acepta))}\n')
+        f.write(f'{int(bool(cond))},{int(bool(acepta))},{int(bool(con_regla))}\n')
 
 
 def _recortar(parms):
@@ -97,9 +98,16 @@ def _recortar(parms):
 
 class EventLogPredictorCorregido(elp.EventLogPredictor):
 
+    # Escenario con la proporcion del entrenamiento (experimentos/proporcion.py): las
+    # trazas que cumplen se generan con la variante con regla y las que no cumplen, con
+    # el mismo LSTM sin regla ('Random Choice'). Con la variante con regla sola, en
+    # RunningExample no sale ninguna traza que no cumpla (0 de 570 intentos).
+    RESTO_SIN_REGLA = False
+
     def _generate_traces_parallel(self, parms, vectorizer):
         parms = dict(parms)
         parms['num_cases'] = int(parms['len_log']) * PRESUPUESTO
+        parms['resto_sin_regla'] = self.RESTO_SIN_REGLA
         event_log = super()._generate_traces_parallel(parms, vectorizer)
         conservados = _recortar(parms)
         return [e for e in event_log if e['caseid'] in conservados]
@@ -145,8 +153,12 @@ class EventLogPredictorCorregido(elp.EventLogPredictor):
                 total, cumplen = _meta(parms)
                 for case in cases:
                     n_guardadas, n_cumplen = _guardadas(parms)
-                    if n_guardadas >= total:                      # CORRECCION: parar en la meta
+                    # CORRECCION: parar cuando cada clase llega a su meta (los procesos en
+                    # paralelo pueden pasarse en una clase; el total solo no basta)
+                    if n_cumplen >= cumplen and n_guardadas - n_cumplen >= total - cumplen:
                         break
+                    sin_regla = parms.get('resto_sin_regla', False) and n_cumplen >= cumplen
+                    variante = 'Random Choice' if sin_regla else parms['variant']
 
                     # ── Generacion de la traza: copia sin cambios del original ──
                     x_trace = list()
@@ -166,13 +178,13 @@ class EventLogPredictorCorregido(elp.EventLogPredictor):
                     i = 1
                     while i < parms['max_trace_size']:
                         predictions = model.predict(inputs, verbose=0)
-                        if parms['variant'] == 'Random Choice':
+                        if variante == 'Random Choice':
                             pos = np.random.choice(np.arange(0, len(predictions[0][0])), p=predictions[0][0])
                             pos1 = np.random.choice(np.arange(0, len(predictions[1][0])), p=predictions[1][0])
-                        elif parms['variant'] == 'Arg Max':
+                        elif variante == 'Arg Max':
                             pos = np.argmax(predictions[0][0])
                             pos1 = np.argmax(predictions[1][0])
-                        elif parms['variant'] == 'Rules Based Random Choice':
+                        elif variante == 'Rules Based Random Choice':
                             possible_tasks = [x for x in parms['index_ac'].keys() if te.evaluate_condition_list(
                                 seq_tasks + [x], parms['ac_index'], parms['rules']['path'], parms['rules']['rule'])]
                             if len(possible_tasks) > 0:
@@ -180,7 +192,7 @@ class EventLogPredictorCorregido(elp.EventLogPredictor):
                             else:
                                 pos = np.random.choice(np.arange(0, len(predictions[0][0])), p=predictions[0][0])
                             pos1 = np.random.choice(np.arange(0, len(predictions[1][0])), p=predictions[1][0])
-                        elif parms['variant'] == 'Rules Based Arg Max':
+                        elif variante == 'Rules Based Arg Max':
                             possible_tasks = [x for x in parms['index_ac'].keys() if te.evaluate_condition_list(
                                 seq_tasks + [x], parms['ac_index'], parms['rules']['path'], parms['rules']['rule'])]
                             if len(possible_tasks) > 0:
@@ -218,12 +230,20 @@ class EventLogPredictorCorregido(elp.EventLogPredictor):
 
                     trace = decode_trace(parms, x_trace, case)
                     df_trace = pd.DataFrame.from_records(trace, index=list(trace[0].keys())).reset_index()
-                    cond = te.evaluate_condition(df_trace, parms['ac_index'], parms['rules']['path'],
-                                                 parms['rules']['rule'])
+                    vacia = False
+                    if parms.get('resto_sin_regla', False):
+                        # Los marcadores que el LSTM puede muestrear se quitan del log final
+                        # (generar.py): la clase se decide, y la traza se guarda, sin ellos.
+                        df_trace = df_trace[~df_trace['task'].isin(MARCADORES)]
+                        vacia = df_trace.empty
+                    cond = (not vacia) and te.evaluate_condition(
+                        df_trace, parms['ac_index'], parms['rules']['path'], parms['rules']['rule'])
 
                     # ── CORRECCION: aceptar mientras falten trazas de su clase ──
                     acepta = (n_cumplen < cumplen) if cond else ((n_guardadas - n_cumplen) < total - cumplen)
-                    _registrar_intento(parms, cond, acepta)
+                    if parms.get('resto_sin_regla', False):      # cada clase, de su variante
+                        acepta = acepta and not vacia and bool(cond) != sin_regla
+                    _registrar_intento(parms, cond, acepta, not sin_regla)
                     if acepta:
                         generated_event_log.extend(trace)
                         df_trace['caseid'] = 'gen-' + df_trace['caseid']

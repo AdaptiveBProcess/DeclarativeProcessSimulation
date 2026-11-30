@@ -25,6 +25,9 @@ Uso:
 Cada corrida queda en experimentos/rule_gan/ejecuciones/<log>/<regla>/corrida_XX/:
     <log>.csv            caseid, task, user (= rol generado), start_timestamp, end_timestamp
     regla.ini, meta.json (incluye intentos, vacias y rechazadas)
+
+Con --proporcion-train se pide la proporcion de cumplimiento del subtrain en vez de la
+'variation' de la regla (experimentos/proporcion.py); queda en <regla>_ptrain/.
 """
 import argparse
 import datetime
@@ -65,23 +68,27 @@ def aceptacion(regla: dict, n: int, p_pedida: float):
     from evaluacion.metricas_cambio import cumple_regla
     meta_si = int(round(p_pedida * n))
     cuenta = {"si": 0, "no": 0}
+    vistas = {"si": 0, "no": 0}       # trazas no vacias examinadas, aceptadas o no
 
     def acepta(tareas):
         if cumple_regla(tareas, regla):
+            vistas["si"] += 1
             if cuenta["si"] < meta_si:
                 cuenta["si"] += 1
                 return True
             return False
+        vistas["no"] += 1
         if cuenta["no"] < n - meta_si:
             cuenta["no"] += 1
             return True
         return False
 
+    acepta.vistas = vistas
     return acepta
 
 
 def generar(log: str, regla_id: str, corridas: int, semilla: int, modelo: str,
-            epoca: int, temperatura: float) -> None:
+            epoca: int, temperatura: float, proporcion_train: bool = False) -> None:
     import seleccion as sel
     from support_modules import traces_evaluation as te
 
@@ -94,22 +101,28 @@ def generar(log: str, regla_id: str, corridas: int, semilla: int, modelo: str,
     ini = COMUN / log / "reglas" / f"{regla_id}.ini"
     regla = te.extract_rules(path=str(ini))
     p_pedida = regla["prop_variation"] if regla.get("variation") == "=" else None
+    carpeta_regla = regla_id
+    if proporcion_train:
+        from experimentos import proporcion as pr
+        p_pedida = pr.proporcion_entrenamiento(log, regla_id)["p"]
+        carpeta_regla = regla_id + pr.SUFIJO
     if p_pedida is None:
         sys.exit("[error] La regla debe fijar la proporcion con 'variation = =p'")
     inicio_test, n_test = _inicio_test(log)
 
     for i in range(1, corridas + 1):
         sem = semilla + i - 1
-        destino = AQUI / "ejecuciones" / log / regla_id / f"corrida_{i:02d}"
+        destino = AQUI / "ejecuciones" / log / carpeta_regla / f"corrida_{i:02d}"
         if destino.exists():
             shutil.rmtree(destino)
         destino.mkdir(parents=True)
 
         inicio = datetime.datetime.now()
         contadores = {}
+        acepta = aceptacion(regla, n_test, p_pedida)
         df, _ = sel.generar_libre(gen, mp, n_test, temperatura, sem, inicio_test,
                                   presupuesto=PRESUPUESTO,
-                                  acepta=aceptacion(regla, n_test, p_pedida),
+                                  acepta=acepta,
                                   contadores=contadores)
         segundos = round((datetime.datetime.now() - inicio).total_seconds(), 1)
         if df.empty:
@@ -128,6 +141,8 @@ def generar(log: str, regla_id: str, corridas: int, semilla: int, modelo: str,
             "p_pedida": p_pedida, "presupuesto": PRESUPUESTO,
             "inicio": inicio.isoformat(timespec="seconds"), "segundos": segundos,
             **contadores,
+            "examinadas_cumplen": acepta.vistas["si"],
+            "examinadas_no_cumplen": acepta.vistas["no"],
             "n_trazas": int(df["caseid"].nunique()) if len(df) else 0,
             "n_eventos": int(len(df)),
         }
@@ -146,6 +161,8 @@ if __name__ == "__main__":
                     help="checkpoint (por defecto, el mejor de la parada temprana o el ultimo)")
     ap.add_argument("--temperatura", type=float, default=TEMPERATURA,
                     help=f"temperatura de muestreo (por defecto {TEMPERATURA}, la de la configuracion final)")
+    ap.add_argument("--proporcion-train", action="store_true",
+                    help="pedir la proporcion de cumplimiento del subtrain (metodologia de CVAE)")
     args = ap.parse_args()
 
     sys.stdout.reconfigure(encoding="utf-8")
@@ -155,4 +172,4 @@ if __name__ == "__main__":
     sys.path.insert(0, str(RAIZ))
     sys.path.insert(0, str(AQUI))
     generar(args.log, args.regla, args.corridas, args.semilla, args.modelo, args.epoca,
-            args.temperatura)
+            args.temperatura, args.proporcion_train)
